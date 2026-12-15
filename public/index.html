@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f0d0b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>英雄对战 · 局域网联机</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ═══════════ 大厅 ═══════════ -->
+  <section class="screen" id="screen-lobby">
+    <header class="brand">
+      <div class="brand-seal">对</div>
+      <h1 class="brand-title">英雄对战</h1>
+      <p class="brand-sub">同一热点 · 手机电脑 · 浏览器即开即战</p>
+    </header>
+
+    <div class="panel lobby-panel">
+      <label class="field-label" for="input-name">你的名号</label>
+      <input id="input-name" class="input" maxlength="12" placeholder="例如：无名剑客" autocomplete="off" enterkeyhint="done">
+
+      <button id="btn-create" class="btn primary block">创建房间</button>
+
+      <div class="divider"><span>或加入好友的房间</span></div>
+
+      <div class="join-row">
+        <input id="input-room" class="input room-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="4 位房间号" autocomplete="off" enterkeyhint="go">
+        <button id="btn-join" class="btn">加入房间</button>
+      </div>
+
+      <p class="hint center" id="lobby-public">正在获取服务地址…</p>
+
+      <button id="btn-history" class="btn block ghost">📜 历史战绩 / 排行榜</button>
+
+      <p class="hint center">房主电脑启动服务后，手机与电脑连同一个 Wi-Fi / 热点，浏览器打开同一网址即可对战。</p>
+    </div>
+
+    <details class="panel rules">
+      <summary>玩法规则</summary>
+      <ul class="rules-list">
+        <li>每回合双方同时秘密选择一项行动：攻击 / 技能 / 祈福 / 恢复 / 格挡，双方都提交后一起结算。</li>
+        <li>攻击：造成 [攻击力-30, 攻击力] 的随机伤害，有 20% 概率暴击（伤害翻倍）。</li>
+        <li>技能：造成固定伤害或回复 250 生命；使用后进入冷却，每多用一次冷却 +1。</li>
+        <li>祈福：攻击 +20、金币 +100；恢复：回复 250 生命。二者若被对手攻击或技能命中则被打断。</li>
+        <li>格挡：抵挡最多 225 点普攻伤害；伤害低于 225 时完全格挡并反弹，超过 225 则只受超出部分。</li>
+        <li>购买装备：花费金币永久提升攻击 / 生命，不消耗行动，战斗中随时可买。</li>
+        <li>22 回合仍未分胜负则按剩余血量判定；血量归零则落败，双方同时归零为「玉石俱焚」。</li>
+      </ul>
+    </details>
+  </section>
+
+  <!-- ═══════════ 房间等待 ═══════════ -->
+  <section class="screen hidden" id="screen-room">
+    <div class="topbar">
+      <span class="tag">等待对手</span>
+      <button class="btn ghost small" id="btn-leave-room">离开房间</button>
+    </div>
+
+    <div class="panel room-panel">
+      <p class="eyebrow">房间号</p>
+      <div class="room-code-row">
+        <div id="room-code" class="room-code">0000</div>
+        <button id="btn-copy-room" class="btn small">复制</button>
+      </div>
+      <p class="hint center">让好友连同一个 Wi-Fi / 热点，或直接用下方的公网地址，用浏览器打开后输入房间号加入。</p>
+
+      <div class="addr-list">
+        <div class="addr-row">
+          <span class="addr-label">同一 Wi-Fi / 热点</span>
+          <b id="room-addr">…</b>
+          <button id="btn-copy-lan" class="btn small">复制</button>
+        </div>
+        <div class="addr-row" id="row-public">
+          <span class="addr-label">外网（4G / 其它 Wi-Fi）</span>
+          <b id="room-addr-public">未开启穿透</b>
+          <button id="btn-copy-public" class="btn small">复制</button>
+        </div>
+      </div>
+
+      <div class="seats">
+        <div class="seat filled" id="seat-self"></div>
+        <div class="seat empty" id="seat-opp"></div>
+      </div>
+
+      <p class="waiting-line"><span class="dot-pulse"></span>等待对手加入房间…</p>
+    </div>
+  </section>
+
+  <!-- ═══════════ 选择英雄与技能 ═══════════ -->
+  <section class="screen hidden" id="screen-select">
+    <div class="topbar">
+      <span class="tag">选择出战阵容</span>
+      <button class="btn ghost small" id="btn-leave-select">离开房间</button>
+    </div>
+
+    <div class="panel">
+      <div class="section-head">
+        <h2>选择英雄</h2>
+        <span class="pill" id="select-opp-status">对手选择中…</span>
+      </div>
+      <div class="pick-grid" id="hero-grid"></div>
+
+      <div class="section-head">
+        <h2>选择技能</h2>
+      </div>
+      <div class="pick-grid skill-grid" id="skill-grid"></div>
+
+      <button id="btn-confirm-select" class="btn primary block big" disabled>确认出战</button>
+      <p class="hint center" id="select-hint">双方都确认后自动开战。</p>
+    </div>
+  </section>
+
+  <!-- ═══════════ 战斗 ═══════════ -->
+  <section class="screen hidden" id="screen-battle">
+    <div class="topbar">
+      <span class="tag">房间 <b id="battle-room">----</b></span>
+      <span class="round-pill" id="battle-round">第 1 回合</span>
+      <button class="btn ghost small" id="btn-leave-battle">离开</button>
+    </div>
+
+    <div class="arena">
+      <div class="fighter enemy" id="fighter-enemy">
+        <div class="f-head">
+          <span class="f-hero-name" id="enemy-hero-name">—</span>
+          <span class="f-state" id="enemy-state"></span>
+        </div>
+        <div class="f-name" id="enemy-name">对手</div>
+        <div class="hp-track"><div class="hp-fill" id="enemy-hp-fill"></div></div>
+        <div class="hp-row"><span class="f-skill" id="enemy-skill"></span><span class="hp-num" id="enemy-hp">0</span></div>
+        <div class="f-stats" id="enemy-stats"></div>
+      </div>
+
+      <div class="vs-col">
+        <span class="vs-word">VS</span>
+        <span class="vs-round" id="vs-round">1</span>
+      </div>
+
+      <div class="fighter self" id="fighter-self">
+        <div class="f-head">
+          <span class="f-hero-name" id="self-hero-name">—</span>
+          <span class="f-state" id="self-state"></span>
+        </div>
+        <div class="f-name" id="self-name">你</div>
+        <div class="hp-track"><div class="hp-fill" id="self-hp-fill"></div></div>
+        <div class="hp-row"><span class="f-skill" id="self-skill"></span><span class="hp-num" id="self-hp">0</span></div>
+        <div class="f-stats" id="self-stats"></div>
+      </div>
+    </div>
+
+    <div class="panel action-panel">
+      <div class="actions" id="action-bar">
+        <button class="act" data-action="attack"><span class="act-main">⚔️ 攻击</span><small class="act-sub"></small></button>
+        <button class="act" data-action="skill"><span class="act-main">✨ 技能</span><small class="act-sub"></small></button>
+        <button class="act" data-action="pray"><span class="act-main">🍀 祈福</span><small class="act-sub"></small></button>
+        <button class="act" data-action="heal"><span class="act-main">💖 恢复</span><small class="act-sub"></small></button>
+        <button class="act" data-action="block"><span class="act-main">🛡️ 格挡</span><small class="act-sub"></small></button>
+      </div>
+      <div class="battle-bar">
+        <button id="btn-shop" class="btn small">🛒 装备商店</button>
+        <span id="turn-hint" class="hint strong">选择本回合行动</span>
+      </div>
+    </div>
+
+    <div class="log" id="battle-log" aria-live="polite"></div>
+  </section>
+
+  <!-- ═══════════ 历史战绩 ═══════════ -->
+  <section class="screen hidden" id="screen-history">
+    <div class="topbar">
+      <span class="tag">历史战绩</span>
+      <button class="btn ghost small" id="btn-history-back">返回大厅</button>
+    </div>
+
+    <div class="panel">
+      <div class="tabs">
+        <button class="tab active" data-tab="matches">战绩列表</button>
+        <button class="tab" data-tab="rank">排行榜</button>
+      </div>
+      <div id="history-list" class="history-list"></div>
+      <div id="rank-list" class="rank-list hidden"></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 对局复盘 ═══════════ -->
+  <section class="screen hidden" id="screen-replay">
+    <div class="topbar">
+      <span class="tag">对局复盘</span>
+      <button class="btn ghost small" id="btn-replay-back">返回战绩</button>
+    </div>
+
+    <div class="panel">
+      <div class="replay-head" id="replay-head"></div>
+      <div class="replay-final" id="replay-final"></div>
+      <div class="log replay-log" id="replay-log"></div>
+      <button class="btn block" id="btn-copy-replay">复制战报文本</button>
+    </div>
+  </section>
+
+  <!-- ═══════════ 结算弹层 ═══════════ -->
+  <div class="overlay hidden" id="result-overlay">
+    <div class="result-card" id="result-card" data-outcome="win" role="dialog" aria-modal="true" aria-labelledby="result-title">
+      <p class="result-kicker" id="result-kicker">对局结束</p>
+      <h2 class="result-title" id="result-title">胜利</h2>
+      <p class="result-reason" id="result-reason"></p>
+      <div class="result-stats" id="result-stats"></div>
+      <div class="result-actions">
+        <button class="btn primary" id="btn-rematch">再来一局</button>
+        <button class="btn" id="btn-back-lobby">返回大厅</button>
+      </div>
+      <button class="btn block hidden" id="btn-view-replay" style="margin-top:10px">📜 查看本局复盘</button>
+      <p class="hint center" id="rematch-hint"></p>
+    </div>
+  </div>
+
+  <!-- ═══════════ 装备商店 ═══════════ -->
+  <div class="sheet-backdrop hidden" id="shop-backdrop"></div>
+  <aside class="sheet hidden" id="shop-sheet" aria-label="装备商店">
+    <div class="sheet-head">
+      <div>
+        <h2>装备商店</h2>
+        <p class="hint">购买装备不消耗行动 · 你的金币 <b id="shop-gold">0</b></p>
+      </div>
+      <button class="btn ghost small" id="btn-shop-close">关闭</button>
+    </div>
+    <div class="shop-list" id="shop-list"></div>
+  </aside>
+
+  <div class="toast hidden" id="toast" role="status"></div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
