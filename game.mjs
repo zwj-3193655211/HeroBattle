@@ -104,15 +104,21 @@ function randInt(min, max, rng) {
 }
 
 /**
- * 结算一回合（双方行动已写入 currentAction）。
- * 返回本回合日志文本数组；直接修改双方状态。
+ * 结算一回合（双方行动已写入 currentAction），同时产出：
+ *   - lines: 战报文本（复盘 / 日志用）
+ *   - events: 结构化事件（前端水墨舞台按顺序演出用）
+ * 事件里 actor / target 为玩家下标（0 = a，1 = b）。
  * @param {Fighter} a 玩家0
  * @param {Fighter} b 玩家1
  * @param {() => number} rng 可注入随机源，便于测试
  */
-export function resolveRound(a, b, rng = Math.random) {
+export function resolveRoundDetailed(a, b, rng = Math.random) {
   const lines = [];
-  const pairs = [[a, b], [b, a]];
+  const events = [];
+  const pairs = [
+    [a, b, 0, 1],
+    [b, a, 1, 0],
+  ];
 
   // 1. 回合开始时确定「是否被攻击」和格挡状态（攻击或技能都会打断祈福/恢复）
   for (const pair of pairs) pair[0].wasAttacked = false;
@@ -124,7 +130,7 @@ export function resolveRound(a, b, rng = Math.random) {
   }
 
   // 2. 依次结算双方行动
-  for (const [me, opp] of pairs) {
+  for (const [me, opp, meIdx, oppIdx] of pairs) {
     const act = me.currentAction;
 
     if (act === 'attack') {
@@ -138,15 +144,18 @@ export function resolveRound(a, b, rng = Math.random) {
           lines.push(`🗡️ ${me.name} 攻击 ${opp.name}，造成 ${damage} 点伤害${critNote}`);
           lines.push(`🛡️ ${opp.name} 完全格挡！反弹 ${damage} 点伤害给 ${me.name}`);
           me.health -= damage;
+          events.push({ type: 'attack', actor: meIdx, target: oppIdx, damage, crit, outcome: 'fullBlock', reflect: damage });
         } else {
           const eff = damage - 225;
           lines.push(`🗡️ ${me.name} 攻击 ${opp.name}，造成 ${damage} 点伤害${critNote}`);
           lines.push(`🛡️ ${opp.name} 格挡了 225 点伤害，仍受到 ${eff} 点伤害`);
           opp.health -= eff;
+          events.push({ type: 'attack', actor: meIdx, target: oppIdx, damage, crit, outcome: 'pierce', block: 225, effective: eff });
         }
       } else {
         opp.health -= damage;
         lines.push(`🗡️ ${me.name} 攻击 ${opp.name}，造成 ${damage} 点伤害${critNote}`);
+        events.push({ type: 'attack', actor: meIdx, target: oppIdx, damage, crit, outcome: 'hit' });
       }
     } else if (act === 'skill') {
       // 使用技能：基础冷却 + 已使用次数，之后回合末统一 -1
@@ -155,27 +164,34 @@ export function resolveRound(a, b, rng = Math.random) {
       if (me.skill.name === '沐浴神光') {
         me.health += 250;
         lines.push(`💖 ${me.name} 使用【${me.skill.name}】，回复 250 点生命`);
+        events.push({ type: 'skill', actor: meIdx, target: meIdx, skill: me.skill.name, damage: 0, heal: 250 });
       } else {
         opp.health -= me.skill.damage;
         lines.push(`🎇 ${me.name} 使用【${me.skill.name}】，对 ${opp.name} 造成 ${me.skill.damage} 点伤害`);
+        events.push({ type: 'skill', actor: meIdx, target: oppIdx, skill: me.skill.name, damage: me.skill.damage });
       }
     } else if (act === 'pray') {
       if (me.wasAttacked) {
         lines.push(`🍀 ${me.name} 的祈福被打断！`);
+        events.push({ type: 'pray', actor: meIdx, success: false });
       } else {
         me.attackPower += 20;
         me.gold += 100;
         lines.push(`🍀 ${me.name} 祈福成功：攻击 +20，金币 +100`);
+        events.push({ type: 'pray', actor: meIdx, success: true, attack: 20, gold: 100 });
       }
     } else if (act === 'heal') {
       if (me.wasAttacked) {
         lines.push(`💔 ${me.name} 的恢复被打断！`);
+        events.push({ type: 'heal', actor: meIdx, success: false });
       } else {
         me.health += 250;
         lines.push(`💖 ${me.name} 恢复 250 点生命`);
+        events.push({ type: 'heal', actor: meIdx, success: true, value: 250 });
       }
     } else if (act === 'block') {
       lines.push(`🛡️ ${me.name} 摆出了防御姿态`);
+      events.push({ type: 'block', actor: meIdx });
     }
   }
 
@@ -187,7 +203,17 @@ export function resolveRound(a, b, rng = Math.random) {
     f.coolDown = Math.max(0, f.coolDown - 1);
   }
 
-  return lines;
+  return { lines, events };
+}
+
+/**
+ * 结算一回合，只返回战报文本数组（保持旧接口不变）。
+ * @param {Fighter} a 玩家0
+ * @param {Fighter} b 玩家1
+ * @param {() => number} rng 可注入随机源，便于测试
+ */
+export function resolveRound(a, b, rng = Math.random) {
+  return resolveRoundDetailed(a, b, rng).lines;
 }
 
 /**

@@ -1,7 +1,7 @@
 // tests/game.test.mjs - 规则引擎单元测试
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Fighter, SKILL_LIST, EQUIPMENT_POOL, createFighter, resolveRound, judgeRound, MAX_ROUNDS } from '../game.mjs';
+import { Fighter, SKILL_LIST, EQUIPMENT_POOL, createFighter, resolveRound, resolveRoundDetailed, judgeRound, MAX_ROUNDS } from '../game.mjs';
 
 /** 构造一个按固定序列返回的随机源；耗尽后返回 fallback */
 function seqRng(values, fallback = 0.99) {
@@ -169,4 +169,95 @@ test('createFighter 校验下标', () => {
   assert.equal(f.name, '法师');
   assert.equal(f.skill.name, '沐浴神光');
   assert.equal(f.gold, 1000);
+});
+
+// ───────── 结构化事件（前端水墨舞台演出用） ─────────
+
+test('事件：普攻命中 / 暴击 / 完全格挡反弹 / 格挡被击穿', () => {
+  // 普攻命中：甲 100 攻打 乙 → 70 伤害，不暴击
+  let a = make('甲', 1200, 100);
+  let b = make('乙', 1200, 100);
+  a.currentAction = 'attack';
+  b.currentAction = 'block';
+  let { events } = resolveRoundDetailed(a, b, seqRng([0, 0.5, 0.5, 0.5]));
+  // 甲打乙：70 < 225 被完全格挡并反弹；乙只是格挡不出手
+  assert.equal(events.length, 2);
+  assert.deepEqual(events[0], {
+    type: 'attack', actor: 0, target: 1, damage: 70, crit: false, outcome: 'fullBlock', reflect: 70,
+  });
+  assert.deepEqual(events[1], { type: 'block', actor: 1 });
+
+  // 不格挡 + 暴击
+  a = make('甲', 1200, 100);
+  b = make('乙', 1200, 100);
+  a.currentAction = 'attack';
+  b.currentAction = 'pray';
+  ({ events } = resolveRoundDetailed(a, b, seqRng([0.99, 0.05])));
+  // 甲打乙：100 暴击 → 200 命中；乙祈福被打断
+  assert.equal(events[0].type, 'attack');
+  assert.equal(events[0].outcome, 'hit');
+  assert.equal(events[0].crit, true);
+  assert.equal(events[0].damage, 200);
+  assert.deepEqual(events[1], { type: 'pray', actor: 1, success: false });
+
+  // 格挡被击穿
+  a = make('甲', 1200, 200);
+  b = make('乙', 1200, 100);
+  a.currentAction = 'attack';
+  b.currentAction = 'block';
+  ({ events } = resolveRoundDetailed(a, b, seqRng([0.9, 0.1])));
+  assert.equal(events[0].outcome, 'pierce');
+  assert.equal(events[0].damage, 394);
+  assert.equal(events[0].block, 225);
+  assert.equal(events[0].effective, 169);
+  assert.deepEqual(events[1], { type: 'block', actor: 1 });
+});
+
+test('事件：技能 / 治疗 / 祈福 / 格挡 / 恢复 都有对应事件', () => {
+  // 甲火球术打乙格挡（技能无视格挡）；乙站桩格挡
+  let a = make('甲', 1200, 100, '火球术');
+  let b = make('乙', 1200, 100, '冰爆');
+  a.currentAction = 'skill';
+  b.currentAction = 'block';
+  let { events } = resolveRoundDetailed(a, b, seqRng([]));
+  assert.deepEqual(events[0], { type: 'skill', actor: 0, target: 1, skill: '火球术', damage: 130 });
+  assert.deepEqual(events[1], { type: 'block', actor: 1 });
+
+  // 甲沐浴神光治疗自己；乙恢复（技能也算「被技能命中」，恢复被打断）
+  a = make('甲', 900, 100, '沐浴神光');
+  b = make('乙', 800, 100, '火球术');
+  a.currentAction = 'skill';
+  b.currentAction = 'heal';
+  ({ events } = resolveRoundDetailed(a, b, seqRng([])));
+  assert.deepEqual(events[0], { type: 'skill', actor: 0, target: 0, skill: '沐浴神光', damage: 0, heal: 250 });
+  assert.deepEqual(events[1], { type: 'heal', actor: 1, success: false });
+
+  // 甲祈福、乙恢复（互不攻击 → 都成功）
+  a = make('甲', 900, 100);
+  b = make('乙', 800, 100);
+  a.currentAction = 'pray';
+  b.currentAction = 'heal';
+  ({ events } = resolveRoundDetailed(a, b, seqRng([])));
+  assert.deepEqual(events[0], { type: 'pray', actor: 0, success: true, attack: 20, gold: 100 });
+  assert.deepEqual(events[1], { type: 'heal', actor: 1, success: true, value: 250 });
+
+  // 乙恢复被甲攻击打断
+  a = make('甲', 1200, 100, '冰爆');
+  b = make('乙', 800, 100);
+  a.currentAction = 'attack';
+  b.currentAction = 'heal';
+  ({ events } = resolveRoundDetailed(a, b, seqRng([0.5, 0.9])));
+  assert.equal(events[0].type, 'attack');
+  assert.deepEqual(events[1], { type: 'heal', actor: 1, success: false });
+});
+
+test('resolveRound 仍返回文本数组（旧接口不变）', () => {
+  const a = make('甲', 1200, 100, '冰爆');
+  const b = make('乙', 1200, 100, '火球术');
+  a.currentAction = 'attack';
+  b.currentAction = 'attack';
+  const lines = resolveRound(a, b, seqRng([0.5, 0.9, 0.5, 0.9]));
+  assert.ok(Array.isArray(lines));
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every((l) => typeof l === 'string'));
 });

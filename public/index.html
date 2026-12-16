@@ -3,12 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f0d0b">
+  <meta name="theme-color" content="#10132e">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>英雄对战 · 局域网联机</title>
-  <link rel="icon" href="/favicon.ico">
+  <title>英雄对战 · Hero Battle</title>
+  <link rel="icon" href="/crest.png">
+  <link rel="preload" href="/heroes.png" as="image">
+  <link rel="preload" href="/valley.png" as="image">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -16,34 +18,65 @@
 
   <!-- ═══════════ 大厅 ═══════════ -->
   <section class="screen" id="screen-lobby">
-    <header class="brand">
-      <div class="brand-seal">对</div>
-      <h1 class="brand-title">英雄对战</h1>
-      <p class="brand-sub">同一热点 · 手机电脑 · 浏览器即开即战</p>
+    <header class="lobby-head">
+      <div class="wordmark"><i class="ico dual"></i>HERO<span>BATTLE</span></div>
+      <nav aria-label="大厅工具">
+        <button id="btn-history" class="tool" title="历史战绩与排行榜"><i class="ico trophy"></i>历史战绩</button>
+        <button id="btn-rules" class="tool" title="玩法规则"><i class="ico book"></i>玩法规则</button>
+        <button id="btn-sound" class="tool" aria-label="音效开关" title="音效开关"></button>
+      </nav>
     </header>
 
-    <div class="panel lobby-panel">
-      <label class="field-label" for="input-name">你的名号</label>
-      <input id="input-name" class="input" maxlength="12" placeholder="例如：无名剑客" autocomplete="off" enterkeyhint="done">
-
-      <button id="btn-create" class="btn primary block">创建房间</button>
-
-      <div class="divider"><span>或加入好友的房间</span></div>
-
-      <div class="join-row">
-        <input id="input-room" class="input room-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="4 位房间号" autocomplete="off" enterkeyhint="go">
-        <button id="btn-join" class="btn">加入房间</button>
+    <main class="lobby-body">
+      <div class="brand">
+        <h1><img src="/title.png" alt="英雄对战" width="124" height="36"></h1>
+        <p class="ornament">1V1 回合制对决</p>
       </div>
+      <section class="showcase" aria-label="英雄预览">
+        <div class="hero-scene">
+          <div class="cliff"></div>
+          <canvas width="128" height="96" id="preview" aria-hidden="true"></canvas>
+        </div>
+        <div class="hero-info">
+          <button id="hero-prev" aria-label="上一位英雄"><i class="ico arrow"></i></button>
+          <div aria-live="polite">
+            <h2 class="ornament" id="preview-name">战士</h2>
+            <div class="attributes" id="preview-stats"></div>
+          </div>
+          <button id="hero-next" aria-label="下一位英雄"><i class="ico arrow"></i></button>
+        </div>
+        <div class="portraits" id="portraits" role="group" aria-label="切换预览英雄"></div>
+      </section>
 
-      <p class="hint center" id="lobby-public">正在获取服务地址…</p>
+      <div class="entry">
+        <div class="panel lobby-panel">
+          <label class="field-label" for="input-name">你的名号</label>
+          <div class="field">
+            <i class="ico user"></i>
+            <input id="input-name" class="input" maxlength="12" placeholder="输入你的名号" autocomplete="off" enterkeyhint="done">
+            <button id="btn-roll" title="随机名号" aria-label="随机名号"><i class="ico dice"></i></button>
+          </div>
+          <button id="btn-create" class="btn primary block"><i class="ico dual"></i>创建房间</button>
 
-      <button id="btn-history" class="btn block ghost">📜 历史战绩 / 排行榜</button>
+          <div class="divider">或加入好友房间</div>
 
-      <p class="hint center">房主电脑启动服务后，手机与电脑连同一个 Wi-Fi / 热点，浏览器打开同一网址即可对战。</p>
-    </div>
+          <div class="join-row">
+            <div class="field">
+              <i class="ico hash"></i>
+              <input id="input-room" class="input room-input" aria-label="4 位房间号" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="4 位房间号" autocomplete="off" enterkeyhint="go">
+            </div>
+            <button id="btn-join" class="btn">加入房间</button>
+          </div>
+        </div>
+        <p class="connection"><i class="ico wifi"></i><span id="lobby-public">正在获取服务地址…</span></p>
+      </div>
+    </main>
 
-    <details class="panel rules">
-      <summary>玩法规则</summary>
+    <dialog class="panel rules" id="rules" aria-labelledby="rules-title">
+      <div class="topbar">
+        <h2 id="rules-title"><i class="ico book"></i>玩法规则</h2>
+        <form method="dialog"><button class="btn small">关闭</button></form>
+      </div>
       <ul class="rules-list">
         <li>每回合双方同时秘密选择一项行动：攻击 / 技能 / 祈福 / 恢复 / 格挡，双方都提交后一起结算。</li>
         <li>攻击：造成 [攻击力-30, 攻击力] 的随机伤害，有 20% 概率暴击（伤害翻倍）。</li>
@@ -53,7 +86,7 @@
         <li>购买装备：花费金币永久提升攻击 / 生命，不消耗行动，战斗中随时可买。</li>
         <li>22 回合仍未分胜负则按剩余血量判定；血量归零则落败，双方同时归零为「玉石俱焚」。</li>
       </ul>
-    </details>
+    </dialog>
   </section>
 
   <!-- ═══════════ 房间等待 ═══════════ -->
@@ -78,7 +111,7 @@
           <button id="btn-copy-lan" class="btn small">复制</button>
         </div>
         <div class="addr-row" id="row-public">
-          <span class="addr-label">外网（4G / 其它 Wi-Fi）</span>
+          <span class="addr-label">外网 / 移动网络</span>
           <b id="room-addr-public">未开启穿透</b>
           <button id="btn-copy-public" class="btn small">复制</button>
         </div>
@@ -125,6 +158,14 @@
       <button class="btn ghost small" id="btn-leave-battle">离开</button>
     </div>
 
+    <div class="stage-wrap" id="stage-wrap">
+      <canvas id="stage" aria-label="像素战斗舞台"></canvas>
+      <div class="stage-tools">
+        <button id="btn-stage-sound" class="stage-tool" type="button" aria-label="音效开关" title="音效开关"></button>
+        <button id="btn-stage-skip" class="stage-tool" type="button" aria-label="跳过演出" title="跳过演出"><i class="ico skip"></i></button>
+      </div>
+    </div>
+
     <div class="arena">
       <div class="fighter enemy" id="fighter-enemy">
         <div class="f-head">
@@ -156,14 +197,14 @@
 
     <div class="panel action-panel">
       <div class="actions" id="action-bar">
-        <button class="act" data-action="attack"><span class="act-main">⚔️ 攻击</span><small class="act-sub"></small></button>
-        <button class="act" data-action="skill"><span class="act-main">✨ 技能</span><small class="act-sub"></small></button>
-        <button class="act" data-action="pray"><span class="act-main">🍀 祈福</span><small class="act-sub"></small></button>
-        <button class="act" data-action="heal"><span class="act-main">💖 恢复</span><small class="act-sub"></small></button>
-        <button class="act" data-action="block"><span class="act-main">🛡️ 格挡</span><small class="act-sub"></small></button>
+        <button class="act" data-action="attack"><i class="ico sword"></i><span class="act-main">攻击</span><small class="act-sub"></small></button>
+        <button class="act" data-action="skill"><i class="ico magic"></i><span class="act-main">技能</span><small class="act-sub"></small></button>
+        <button class="act" data-action="pray"><i class="ico light"></i><span class="act-main">祈福</span><small class="act-sub"></small></button>
+        <button class="act" data-action="heal"><i class="ico heal"></i><span class="act-main">恢复</span><small class="act-sub"></small></button>
+        <button class="act" data-action="block"><i class="ico shield"></i><span class="act-main">格挡</span><small class="act-sub"></small></button>
       </div>
       <div class="battle-bar">
-        <button id="btn-shop" class="btn small">🛒 装备商店</button>
+        <button id="btn-shop" class="btn small"><i class="ico chest"></i>装备商店</button>
         <span id="turn-hint" class="hint strong">选择本回合行动</span>
       </div>
     </div>
@@ -214,7 +255,7 @@
         <button class="btn primary" id="btn-rematch">再来一局</button>
         <button class="btn" id="btn-back-lobby">返回大厅</button>
       </div>
-      <button class="btn block hidden" id="btn-view-replay" style="margin-top:10px">📜 查看本局复盘</button>
+      <button class="btn block hidden" id="btn-view-replay" style="margin-top:10px"><i class="ico book"></i>查看本局复盘</button>
       <p class="hint center" id="rematch-hint"></p>
     </div>
   </div>
@@ -235,6 +276,8 @@
   <div class="toast hidden" id="toast" role="status"></div>
 </div>
 
+<script src="/heroes.js"></script>
+<script src="/stage.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

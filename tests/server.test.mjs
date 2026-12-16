@@ -107,6 +107,18 @@ test('完整流程：建房 → 加入 → 选将 → 买装备 → 对战至结
   assert.equal(s0.body.state.you.submitted, false);
   assert.equal(s0.body.state.log.length, 2);
 
+  // 回合块带双方行动与结构化事件，供前端水墨舞台演出
+  const blk = s0.body.state.log[1];
+  assert.equal(blk.round, 1);
+  assert.deepEqual(blk.actions, ['skill', 'block']);
+  assert.deepEqual(blk.events, [
+    { type: 'skill', actor: 0, target: 1, skill: '火球术', damage: 130 },
+    { type: 'block', actor: 1 },
+  ]);
+  s1 = await state(c.room, j.token);
+  assert.equal(s0.body.state.you.seat, 0, '房主是 0 号位');
+  assert.equal(s1.body.state.you.seat, 1, '挑战者是 1 号位');
+
   // 冷却中不能用技能
   r = await post('/api/action', { room: c.room, token: c.token, action: 'skill' });
   assert.equal(r.ok, false);
@@ -188,6 +200,10 @@ test('非法请求与错误输入', async (t) => {
   assert.match(html, /英雄对战/);
   const js = await fetch(base + '/app.js');
   assert.equal(js.status, 200);
+  const stageJs = await fetch(base + '/stage.js');
+  assert.equal(stageJs.status, 200, '水墨舞台脚本应可访问');
+  assert.match(stageJs.headers.get('content-type'), /javascript/);
+  assert.match(html, /id="stage"/, '战斗页应包含水墨舞台画布');
   assert.equal((await fetch(base + '/nope')).status, 404);
 });
 

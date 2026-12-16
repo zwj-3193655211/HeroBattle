@@ -24,6 +24,10 @@ const S = {
   replayText: '',
   lastLogKey: '',
   lastLogCount: 0,
+  logLen: 0,
+  animQueue: [],
+  animRunning: false,
+  animating: false,
 };
 
 let currentScreen = 'lobby';
@@ -109,6 +113,8 @@ function enterRoom(room, token) {
   S.phase = null;
   S.lastLogKey = '';
   S.lastLogCount = 0;
+  S.logLen = 0;
+  resetStage();
   saveSession();
   $('#room-code').textContent = room;
   showScreen('room');
@@ -150,9 +156,100 @@ function teardown() {
   S.acting = false;
   S.lastLogKey = '';
   S.lastLogCount = 0;
+  S.logLen = 0;
+  resetStage();
   setShopOpen(false);
   hideResult();
   clearSession();
+}
+
+// ───────────────────────── 像素舞台演出队列 ─────────────────────────
+
+function stageInfo(st) {
+  const you = st.you || {};
+  const opp = st.opponent || {};
+  const yh = you.hero;
+  const oh = opp.hero;
+  return {
+    self: {
+      name: you.name || '',
+      hero: yh ? yh.name : '',
+      skill: yh && yh.skill ? yh.skill.name : '',
+      hp: yh ? yh.health : 0,
+    },
+    enemy: {
+      name: opp.name || '',
+      hero: oh ? oh.name : '',
+      skill: oh && oh.skill ? oh.skill.name : '',
+      hp: oh ? oh.health : 0,
+    },
+  };
+}
+
+function resetStage() {
+  S.animQueue = [];
+  S.animRunning = false;
+  S.animating = false;
+  if (window.HBStage) HBStage.reset();
+}
+
+/** 新状态里若多了一个回合块，就排进演出队列；断线跳跃多块时直接跳到结果 */
+function queueRoundAnimation(st, prev, prevLogLen, info) {
+  const log = st.log || [];
+  const newCount = log.length - prevLogLen;
+  S.logLen = log.length;
+  if (newCount <= 0) {
+    if (!S.animating) HBStage.sync(info);
+    return;
+  }
+  const fresh = log
+    .slice(prevLogLen)
+    .filter((b) => b && b.round > 0 && Array.isArray(b.events) && b.events.length);
+  if (!fresh.length) {
+    if (!S.animating && !S.animQueue.length) HBStage.sync(info);
+    return;
+  }
+  // 终局那一帧会同时多出「回合块 + 结算块」共 2 条；再多说明是断线补状态，不逐回合补播
+  if (newCount > 2 || fresh.length > 1) {
+    HBStage.sync(info);
+    return;
+  }
+  const prevSelf = prev && prev.you && prev.you.hero ? prev.you.hero.health : null;
+  const prevEnemy = prev && prev.opponent && prev.opponent.hero ? prev.opponent.hero.health : null;
+  S.animQueue.push({
+    block: fresh[0],
+    seat: st.you.seat || 0,
+    self: info.self,
+    enemy: info.enemy,
+    startHp: {
+      self: prevSelf === null ? info.self.hp : prevSelf,
+      enemy: prevEnemy === null ? info.enemy.hp : prevEnemy,
+    },
+    finalHp: { self: info.self.hp, enemy: info.enemy.hp },
+    finish: st.phase === 'finished' ? st.result : null,
+  });
+  runAnimQueue();
+}
+
+async function runAnimQueue() {
+  if (S.animRunning) return;
+  S.animRunning = true;
+  S.animating = true;
+  while (S.animQueue.length) {
+    const job = S.animQueue.shift();
+    try {
+      await HBStage.playRound(job);
+    } catch { /* 演出失败不影响对局 */ }
+  }
+  S.animRunning = false;
+  S.animating = false;
+  if (window.HBStage) HBStage.clearFast();
+  const st = S.state;
+  if (!st) return;
+  if (st.phase === 'playing' || st.phase === 'finished') {
+    renderBattle();
+    if (st.phase === 'finished') renderResult();
+  }
 }
 
 function leaveLocal(message) {
@@ -175,6 +272,8 @@ async function leaveRoom() {
 
 function applyState(st) {
   const prevPhase = S.phase;
+  const prev = S.state;
+  const prevLogLen = S.logLen;
   S.state = st;
   S.phase = st.phase;
 
@@ -183,6 +282,8 @@ function applyState(st) {
     S.selSkill = null;
     S.lastLogKey = '';
     S.lastLogCount = 0;
+    S.logLen = 0;
+    resetStage();
     hideResult();
   }
 
@@ -198,15 +299,21 @@ function applyState(st) {
       renderSelect();
       break;
     case 'playing':
+    case 'finished': {
       showScreen('battle');
-      hideResult();
+      if (st.phase === 'playing') hideResult();
+      const info = stageInfo(st);
+      if (prevPhase === 'playing' || prevPhase === 'finished') {
+        queueRoundAnimation(st, prev, prevLogLen, info);
+      } else {
+        // 刚进入战斗 / 刷新恢复：直接同步到当前状态，不重播历史回合
+        S.logLen = (st.log || []).length;
+        HBStage.sync(info);
+      }
       renderBattle();
+      if (st.phase === 'finished' && !S.animating && !S.animQueue.length) renderResult();
       break;
-    case 'finished':
-      showScreen('battle');
-      renderBattle();
-      renderResult();
-      break;
+    }
     default:
       break;
   }
@@ -216,6 +323,10 @@ function applyState(st) {
 
 function renderServerInfo(info) {
   if (!info) return;
+  if (info.heroes) {
+    roster = info.heroes;
+    updatePreview();
+  }
   const lan = info.lan || [];
   const lanUrl = lan.length ? `http://${lan[0]}:${info.port}` : `http://localhost:${info.port}`;
   const pub = info.public || '';
@@ -234,14 +345,15 @@ function renderServerInfo(info) {
   }
   const pubRow = $('#row-public');
   if (pubRow) pubRow.classList.toggle('muted', !pub);
+  $('#btn-copy-public').disabled = !pub;
 
   const lobby = $('#lobby-public');
   if (lobby) {
     lobby.innerHTML = pub
-      ? `公网已开启：<b>${esc(pub)}</b><br>手机不在同一 Wi-Fi 时，用这个地址 + 房间号加入`
+      ? `公网已开启 · <b>${esc(pub)}</b>`
       : (info.tunnelStatus === 'starting'
           ? '内网穿透启动中…'
-          : '当前为局域网模式：手机连同一个 Wi-Fi / 热点即可对战');
+          : '局域网联机 · 连接同一 Wi-Fi 或热点');
   }
 }
 
@@ -400,6 +512,51 @@ async function openReplay(id) {
 
 // ───────────────────────── 大厅 ─────────────────────────
 
+let roster = [];
+let previewIndex = 0;
+
+function attributes(hero) {
+  return `<span><i class="ico hp"></i>生命 <b>${esc(hero.health)}</b></span>
+          <span><i class="ico sword"></i>攻击 <b>${esc(hero.attack_power)}</b></span>`;
+}
+
+function updatePreview(index = previewIndex) {
+  const names = HBHeroes.names;
+  previewIndex = (index + names.length) % names.length;
+  const name = names[previewIndex];
+  const hero = roster.find((h) => h.name === name);
+  const stats = hero ? attributes(hero) : '';
+  if ($('#preview-name').textContent === name && $('#preview-stats').innerHTML === stats
+      && $('#portraits [aria-pressed="true"]')) return;
+  $('#preview-name').textContent = name;
+  $('#preview-stats').innerHTML = stats;
+  HBHeroes.preview(name);
+  for (const btn of $$('#portraits button')) {
+    btn.setAttribute('aria-pressed', String(Number(btn.dataset.index) === previewIndex));
+  }
+}
+
+function initLobby() {
+  HBHeroes.names.forEach((name, i) => {
+    const btn = document.createElement('button');
+    btn.title = name;
+    btn.setAttribute('aria-label', '预览' + name);
+    btn.dataset.index = i;
+    btn.append(HBHeroes.portrait(name));
+    btn.addEventListener('click', () => updatePreview(i));
+    $('#portraits').append(btn);
+  });
+  updatePreview();
+  $('#hero-prev').addEventListener('click', () => updatePreview(previewIndex - 1));
+  $('#hero-next').addEventListener('click', () => updatePreview(previewIndex + 1));
+  $('#btn-roll').addEventListener('click', () => {
+    const pick = (list) => list[Math.floor(Math.random() * list.length)];
+    $('#input-name').value = pick(['星落', '月影', '霜林', '暮光', '晨曦', '逐风', '赤焰', '白夜'])
+      + pick(['旅人', '骑士', '歌者', '游侠', '猎手', '术士', '剑客', '领主']);
+  });
+  $('#btn-rules').addEventListener('click', () => $('#rules').showModal());
+}
+
 function getName() {
   const input = $('#input-name');
   let name = input.value.trim();
@@ -490,26 +647,36 @@ function renderSelect() {
   const self = st.you;
   const opp = st.opponent;
 
-  $('#hero-grid').innerHTML = meta.heroes
-    .map((h, i) => `
-      <button class="pick ${S.selHero === i ? 'selected' : ''}" data-hero="${i}" ${self.selected ? 'disabled' : ''}>
-        <div class="p-name">${esc(h.name)}</div>
-        <div class="p-desc">生命 ${h.health}<br>攻击 ${h.attack_power}</div>
-      </button>`)
-    .join('');
-
-  $('#skill-grid').innerHTML = meta.skills
-    .map((s, i) => {
-      const desc = s.damage > 0
-        ? `伤害 ${s.damage} · 冷却 ${s.cool_down} 回合`
-        : `回复 250 生命 · 冷却 ${s.cool_down} 回合`;
-      return `
-        <button class="pick ${S.selSkill === i ? 'selected' : ''}" data-skill="${i}" ${self.selected ? 'disabled' : ''}>
-          <div class="p-name">${esc(s.name)}</div>
-          <div class="p-desc">${desc}</div>
-        </button>`;
-    })
-    .join('');
+  if (self.selected && self.hero) {
+    S.selHero = meta.heroes.findIndex((h) => h.name === self.hero.name);
+    S.selSkill = meta.skills.findIndex((s) => s.name === self.hero.skill.name);
+  }
+  // 保留按钮和画布，选中或收到对手状态推送时不打断键盘焦点。
+  const grid = $('#hero-grid');
+  const key = JSON.stringify([meta.heroes, meta.skills]);
+  if (grid.dataset.roster !== key) {
+    grid.dataset.roster = key;
+    grid.innerHTML = meta.heroes.map((h, i) => `
+      <button class="pick" data-hero="${i}">
+        <span class="p-name">${esc(h.name)}</span>
+        <span class="attributes">${attributes(h)}</span>
+      </button>`).join('');
+    meta.heroes.forEach((h, i) => grid.children[i].prepend(HBHeroes.portrait(h.name, true)));
+    $('#skill-grid').innerHTML = meta.skills.map((s, i) => `
+      <button class="pick" data-skill="${i}">
+        <i class="ico" style="--tile:${12 + i}"></i>
+        <span class="p-name">${esc(s.name)}</span>
+        <span class="p-desc">${s.damage ? '伤害 ' + s.damage : '回复 250'} · 冷却 ${s.cool_down} 回合</span>
+      </button>`).join('');
+  }
+  for (const btn of $$('#screen-select .pick')) {
+    const active = btn.hasAttribute('data-hero')
+      ? Number(btn.dataset.hero) === S.selHero
+      : Number(btn.dataset.skill) === S.selSkill;
+    btn.disabled = self.selected;
+    btn.classList.toggle('selected', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
 
   const pill = $('#select-opp-status');
   if (!opp) {
@@ -552,6 +719,8 @@ async function confirmSelect() {
     toast(e.message);
   } finally {
     S.acting = false;
+    // 第二位玩家确认时，开战推送可能比本次请求的响应先到。
+    if (S.phase === 'playing') renderBattle();
   }
 }
 
@@ -559,6 +728,25 @@ async function confirmSelect() {
 
 function hpPercent(hp, maxHp) {
   return Math.max(0, Math.min(100, (Math.max(0, hp) / maxHp) * 100));
+}
+
+/** 舞台每次扣血/回血时，只更新两侧血量数字与血条，避免整页重绘 */
+function updateLiveHpDom(live) {
+  const st = S.state;
+  if (!st || !live || currentScreen !== 'battle') return;
+  const yh = st.you && st.you.hero;
+  const oh = st.opponent && st.opponent.hero;
+  const maxHp = Math.max(1, yh ? yh.health : 0, oh ? oh.health : 0, live.self, live.enemy);
+  if (yh) {
+    $('#self-hp').textContent = live.self;
+    $('#self-hp-fill').style.width = hpPercent(live.self, maxHp) + '%';
+    $('#fighter-self').classList.toggle('dead', live.self <= 0);
+  }
+  if (oh) {
+    $('#enemy-hp').textContent = live.enemy;
+    $('#enemy-hp-fill').style.width = hpPercent(live.enemy, maxHp) + '%';
+    $('#fighter-enemy').classList.toggle('dead', live.enemy <= 0);
+  }
 }
 
 function renderBattle() {
@@ -573,33 +761,39 @@ function renderBattle() {
   $('#battle-round').textContent = st.phase === 'finished' ? `共 ${st.round} 回合` : `第 ${st.round} 回合`;
   $('#vs-round').textContent = st.round;
 
-  const maxHp = Math.max(1, yh ? yh.health : 0, oh ? oh.health : 0);
+  // 演出进行中，血条跟着舞台上的实际扣血走，而不是提前跳到回合结果
+  const live = S.animating && window.HBStage ? HBStage.getLiveHp() : null;
+  const maxHp = Math.max(1, yh ? yh.health : 0, oh ? oh.health : 0, live ? live.self : 0, live ? live.enemy : 0);
+  const selfHp = live ? live.self : yh ? yh.health : 0;
+  const enemyHp = live ? live.enemy : oh ? oh.health : 0;
 
   // 己方
   $('#self-name').textContent = you.name;
   $('#self-hero-name').textContent = yh ? yh.name : '—';
-  $('#self-hp').textContent = yh ? yh.health : 0;
+  $('#self-hp').textContent = yh ? selfHp : 0;
   $('#self-skill').textContent = yh ? `技能 · ${yh.skill.name}` : '';
+  const skillIndex = yh ? st.meta.skills.findIndex((s) => s.name === yh.skill.name) : -1;
+  $('[data-action="skill"] .ico').style.setProperty('--tile', skillIndex === -1 ? 23 : 12 + skillIndex);
   $('#self-stats').innerHTML = yh
-    ? `<span class="chip">⚔ 攻击 ${yh.attack_power}</span><span class="chip">🪙 ${yh.gold}</span><span class="chip">❄ 冷却 ${yh.cool_down}</span>`
+    ? fighterStats(yh)
     : '';
   const selfFill = $('#self-hp-fill');
-  selfFill.style.width = hpPercent(yh ? yh.health : 0, maxHp) + '%';
-  $('#fighter-self').classList.toggle('dead', !!yh && yh.health <= 0);
+  selfFill.style.width = hpPercent(yh ? selfHp : 0, maxHp) + '%';
+  $('#fighter-self').classList.toggle('dead', !!yh && selfHp <= 0);
   $('#self-state').textContent = st.phase === 'playing' && you.submitted ? '已出招' : '';
   $('#self-state').className = 'f-state hot';
 
   // 对手
   $('#enemy-name').textContent = opp ? opp.name : '等待对手…';
   $('#enemy-hero-name').textContent = oh ? oh.name : '—';
-  $('#enemy-hp').textContent = oh ? oh.health : 0;
+  $('#enemy-hp').textContent = oh ? enemyHp : 0;
   $('#enemy-skill').textContent = oh ? `技能 · ${oh.skill.name}` : '';
   $('#enemy-stats').innerHTML = oh
-    ? `<span class="chip">⚔ 攻击 ${oh.attack_power}</span><span class="chip">🪙 ${oh.gold}</span><span class="chip">❄ 冷却 ${oh.cool_down}</span>`
+    ? fighterStats(oh)
     : '';
   const enemyFill = $('#enemy-hp-fill');
-  enemyFill.style.width = hpPercent(oh ? oh.health : 0, maxHp) + '%';
-  $('#fighter-enemy').classList.toggle('dead', !!oh && oh.health <= 0);
+  enemyFill.style.width = hpPercent(oh ? enemyHp : 0, maxHp) + '%';
+  $('#fighter-enemy').classList.toggle('dead', !!oh && enemyHp <= 0);
 
   const enemyStateEl = $('#enemy-state');
   if (st.phase === 'playing') {
@@ -620,7 +814,7 @@ function renderBattle() {
 
   // 行动按钮
   const playing = st.phase === 'playing';
-  const locked = !playing || you.submitted || S.acting;
+  const locked = !playing || you.submitted || S.acting || S.animating;
   for (const btn of $$('#action-bar [data-action]')) {
     const act = btn.dataset.action;
     let disabled = locked;
@@ -649,7 +843,9 @@ function renderBattle() {
 
   // 提示
   let hint = '';
-  if (st.phase === 'finished') {
+  if (S.animating) {
+    hint = '回合演出中…';
+  } else if (st.phase === 'finished') {
     hint = '对局结束';
   } else if (you.submitted) {
     hint = `已提交「${ACTION_TEXT[you.submittedAction] || ''}」，等待对手…`;
@@ -660,11 +856,19 @@ function renderBattle() {
   }
   $('#turn-hint').textContent = hint;
 
-  $('#btn-shop').disabled = !playing || !yh;
+  $('#btn-shop').disabled = !playing || !yh || S.animating;
+  const skipBtn = $('#btn-stage-skip');
+  if (skipBtn) skipBtn.disabled = !S.animating;
 
   renderLog();
   if (S.shopOpen) renderShop();
   $('#shop-gold').textContent = yh ? yh.gold : 0;
+}
+
+function fighterStats(h) {
+  return `<span class="chip" aria-label="攻击 ${h.attack_power}"><i class="ico sword"></i>${h.attack_power}</span>
+          <span class="chip" aria-label="金币 ${h.gold}"><i class="ico coin"></i>${h.gold}</span>
+          <span class="chip"><i class="ico ice"></i>冷却 ${h.cool_down}</span>`;
 }
 
 function renderLog() {
@@ -754,7 +958,7 @@ function renderShop() {
             <div class="shop-name">${esc(item.name)}</div>
             <div class="shop-desc">${parts.join(' · ')}</div>
           </div>
-          <button class="btn small buy-btn" data-buy="${i}" ${afford ? '' : 'disabled'}>🪙 ${item.price}</button>
+          <button class="btn small buy-btn" data-buy="${i}" ${afford ? '' : 'disabled'}><i class="ico coin"></i>${item.price}</button>
         </div>`;
     })
     .join('');
@@ -906,6 +1110,32 @@ function bindEvents() {
     buyEquipment(Number(btn.dataset.buy));
   });
 
+  // 舞台工具：音效开关 / 跳过演出
+  const soundButtons = $$('#btn-stage-sound, #btn-sound');
+  const syncSoundBtn = () => {
+    const muted = HBStage.isMuted();
+    for (const btn of soundButtons) {
+      btn.innerHTML = `<i class="ico ${muted ? 'muted' : 'sound'}"></i>`;
+      btn.setAttribute('aria-pressed', String(!muted));
+      btn.title = muted ? '开启音效' : '关闭音效';
+    }
+  };
+  for (const soundBtn of soundButtons) {
+    soundBtn.addEventListener('click', () => {
+      HBStage.setMuted(!HBStage.isMuted());
+      syncSoundBtn();
+    });
+  }
+  syncSoundBtn();
+  const skipBtn = $('#btn-stage-skip');
+  if (skipBtn) {
+    skipBtn.addEventListener('click', () => {
+      if (!S.animating || !window.HBStage) return;
+      HBStage.skip();
+      toast('已跳过演出');
+    });
+  }
+
   $('#btn-rematch').addEventListener('click', requestRematch);
   $('#btn-back-lobby').addEventListener('click', leaveRoom);
   $('#btn-view-replay').addEventListener('click', () => {
@@ -940,7 +1170,12 @@ function bindEvents() {
 }
 
 async function init() {
+  if (window.HBStage) {
+    HBStage.init($('#stage'));
+    HBStage.onHpChange(updateLiveHpDom);
+  }
   bindEvents();
+  initLobby();
 
   const nameInput = $('#input-name');
   try { nameInput.value = localStorage.getItem(LS_NAME) || ''; } catch { /* ignore */ }

@@ -17,7 +17,7 @@ import {
   RULES_TEXT,
   ACTIONS,
   createFighter,
-  resolveRound,
+  resolveRoundDetailed,
   judgeRound,
 } from './game.mjs';
 import { appendMatch, listMatches, getMatch, newMatchId } from './store.mjs';
@@ -40,6 +40,14 @@ const STATIC_FILES = {
   '/': path.join(PUBLIC_DIR, 'index.html'),
   '/index.html': path.join(PUBLIC_DIR, 'index.html'),
   '/app.js': path.join(PUBLIC_DIR, 'app.js'),
+  '/stage.js': path.join(PUBLIC_DIR, 'stage.js'),
+  '/heroes.js': path.join(PUBLIC_DIR, 'heroes.js'),
+  '/heroes.png': path.join(PUBLIC_DIR, 'heroes.png'),
+  '/title.png': path.join(PUBLIC_DIR, 'title.png'),
+  '/bluff.png': path.join(PUBLIC_DIR, 'bluff.png'),
+  '/valley.png': path.join(PUBLIC_DIR, 'valley.png'),
+  '/icons.png': path.join(PUBLIC_DIR, 'icons.png'),
+  '/crest.png': path.join(PUBLIC_DIR, 'crest.png'),
   '/style.css': path.join(PUBLIC_DIR, 'style.css'),
   '/favicon.ico': path.join(ROOT_DIR, 'favicon.ico'),
 };
@@ -243,7 +251,7 @@ export function createHeroServer() {
       touchedAt: Date.now(),
       phase: 'waiting', // waiting | selecting | playing | finished
       round: 1,
-      log: [], // [{ round: number, lines: string[] }]
+      log: [], // [{ round: number, lines: string[], actions?: [a0, a1], events?: object[] }]
       result: null, // { type, winnerId, winnerName, reason }
       rematchVotes: new Set(),
       players: [null, null],
@@ -329,11 +337,12 @@ export function createHeroServer() {
   function resolveRoomRound(room) {
     const [p0, p1] = room.players;
     const roundNo = room.round;
-    p0.hero.currentAction = p0.submittedAction;
-    p1.hero.currentAction = p1.submittedAction;
+    const actions = [p0.submittedAction, p1.submittedAction];
+    p0.hero.currentAction = actions[0];
+    p1.hero.currentAction = actions[1];
 
-    const lines = resolveRound(p0.hero, p1.hero);
-    room.log.push({ round: roundNo, lines });
+    const { lines, events } = resolveRoundDetailed(p0.hero, p1.hero);
+    room.log.push({ round: roundNo, lines, actions, events });
     p0.submittedAction = null;
     p1.submittedAction = null;
 
@@ -349,7 +358,7 @@ export function createHeroServer() {
         recordId: null,
       };
       room.phase = 'finished';
-      room.log.push({ round: 0, lines: [`🏁 ${verdict.reason}`] });
+      room.log.push({ round: 0, lines: [`🏁 ${verdict.reason}`], events: [] });
 
       // 存档本局，供之后查看战绩与复盘
       try {
@@ -427,6 +436,7 @@ export function createHeroServer() {
       round: room.round,
       you: {
         id: slot.id,
+        seat: slot.id, // 0 / 1，对应 log 里 events 的 actor、target
         name: slot.name,
         hero: slot.hero ? slot.hero.toView() : null,
         selected: slot.selected,
@@ -500,6 +510,7 @@ export function createHeroServer() {
       return sendJson(res, 200, {
         ok: true,
         info: {
+          heroes: HERO_POOL,
           port: runtime.port,
           lan: lanAddresses(),
           public: tunnel.publicUrl,
