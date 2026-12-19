@@ -24,6 +24,11 @@
 - **线上验证**：8010 服务重启（旧 PID 34032 → 新 PID **41656**，错误日志为空）；`/api/selfplay` 返回 5 个 `policyIds`（v8-moe-u2640、v23-tactician-u900、v19-tactician-u390、v12-research-u050、berserker-rule）、`policyErrors` 为空；真实互搏已抽到 `v12-research-u050 vs v23-tactician-u900`，v23 获胜，`failures=0`。
 - **已知取舍**：v8 对随机只有 0.859（低于 0.92 门槛），因为它是在“打败一群模型”的目标下训出来的；真人若感觉 MoE 席位变简单，可把 `v8-moe-u2640` 换回 `moe-v4-allheroes`（在 `_retired/` 里，恢复只需改 manifest + 搬回文件）。
 - **回归**：`node --test` 87 项通过；`pytest -q` 58 项通过。
+- **提交与推送**：commit `f35b08d`（119 个文件）已推到 GitHub `main`（远端 sha f35b08dd7e82ecc9398e9e612b4ab744eb25f6be）。**本机 git 的坑**：全局曾设 `http.sslBackend=openssl`，而这版 Git 只支持 schannel，表现为 `fatal: Unsupported SSL backend 'openssl'` 或连接重置；已改为 `schannel`（`git config --global http.sslBackend schannel`）。若 HTTPS 仍不通，改走 SSH 443：
+  ```powershell
+  git -c core.sshCommand="ssh -p 443 -o Hostname=ssh.github.com -o IdentitiesOnly=yes -o BatchMode=yes -i C:/Users/31936/.ssh/id_temp" push git@ssh.github.com:zwj-3193655211/HeroBattle.git main:main
+  ```
+  （密钥 `id_temp` 已注册在本机 GitHub 账号，`~/.ssh/config` 里的 `github.com` 主机名同样指向它。）
 - 产物：`sim/runs/pool_league.py`（池联赛工具）、联赛存档 `sim/runs/pool-selection/league/*-summary.json`、评估存档 `sim/runs/pool-selection/pool-v22-tactician-pool-latest.json`、`pool-v7-moe-pool-latest.json`、`pool-v23-tactician-pool2-latest.json`、`pool-v8-moe-pool2-latest.json`；日志 `sim/runs/pool-v2*-train.log`、`eval-v2*.log`。
 
 ## 2026-12-19 池式训练（用户纠正口径：对手必须是"一片随机池"，不是单个强对手/自弈）+ 池联赛指标
