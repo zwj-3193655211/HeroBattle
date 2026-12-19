@@ -41,7 +41,7 @@ test('模型互搏：完整一局会保存双方全部模型决策与终局结�
   assert.equal(record.players.length, 2);
   assert.equal(record.players[0].policyId, 'easy');
   assert.equal(record.players[1].policyId, 'hard');
-  assert.ok(record.result.rounds >= 1 && record.result.rounds <= 22);
+  assert.ok(record.result.rounds >= 1 && record.result.rounds <= 30);
   assert.equal(record.rounds.length, record.result.rounds);
   assert.equal(record.result.winnerPolicyId, record.policies[record.result.winnerSeat]?.id ?? null);
   assert.equal(record.rules.traits.graze.basePenetrationPct, 20);

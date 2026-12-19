@@ -21,7 +21,7 @@ from sim.train_coevolution import random_training_pairs
 def _obs(round_number=1, gold=1000.0):
     row = np.zeros(41, dtype=np.float32)
     row[3] = gold / 1500.0
-    row[38] = round_number / 22.0
+    row[38] = round_number / 30.0
     return row
 
 

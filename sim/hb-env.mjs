@@ -151,13 +151,14 @@ export function buildFeatures(self, opp, round = 1) {
 
 /**
  * 模型动作掩码（训练环境与服务端 AI 共用）。
- * 最后一回合结束后立即按血量比例判定，祈福的金币与攻击成长已无后续价值，
- * 且其生命分支只有 150，严格弱于恢复的 250，因此不再向模型开放。
+ * 最后两回合（第 29、30 回合）不再向模型开放祈福：这两回合里祈福的 +100 金币与
+ * +10 攻击已几乎无后续价值（末回合按血量比例判定），而其生命分支只有 150，
+ * 严格弱于恢复的 250；第 29 回合买下的装备同样来不及在末回合发挥。
  */
 export function buildActionMask(fighter, round = 1) {
   return ACTIONS.map((action) => {
     if (action === 'skill' && fighter.coolDown > 0) return 0;
-    if (action === 'pray' && round >= MAX_ROUNDS) return 0;
+    if (action === 'pray' && round >= MAX_ROUNDS - 1) return 0;
     return 1;
   });
 }

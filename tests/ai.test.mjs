@@ -88,11 +88,12 @@ test('AI：JS 推理与 Python checkpoint 在同一局面下数值一致', () =>
   const env = new HeroBattleEnv();
   const obs = env.reset({ heroes: [2, 5], skills: [0, 3], seed: 42 });
   const out = policyLogits(loadAiPolicy('hard'), obs.seats[0].features);
-  // 基准值由 sim/runs/ppo-robust-v16/ckpt_1125.pt 在同一 39 维特征上前向得到。
-  assert.ok(Math.abs(out.action[1] - 2.94126558303833) < 2e-5);
-  assert.ok(Math.abs(out.action[2] - (-2.2281811237335205)) < 2e-5);
-  assert.ok(Math.abs(out.buy[4] - 2.7314136028289795) < 2e-5);
-  assert.ok(Math.abs(out.value - 0.41467878222465515) < 2e-5);
+  // 基准值由 sim/runs/ppo-robust-v16/ckpt_1125.pt 在同一 39 维特征上前向得到
+  // （30 回合规则：round_norm = 1/30）。
+  assert.ok(Math.abs(out.action[1] - 2.919363258334239) < 2e-5);
+  assert.ok(Math.abs(out.action[2] - (-2.2252783736926234)) < 2e-5);
+  assert.ok(Math.abs(out.buy[4] - 2.6898242983663483) < 2e-5);
+  assert.ok(Math.abs(out.value - 0.4118949630298922) < 2e-5);
 });
 
 test('AI：冷却中的技能被掩码，所有难度只返回合法行动与买得起的装备', () => {
@@ -102,7 +103,7 @@ test('AI：冷却中的技能被掩码，所有难度只返回合法行动与买
       const self = createFighter(i % HERO_POOL.length, i % SKILL_LIST.length);
       const opp = createFighter((i + 3) % HERO_POOL.length, (i + 2) % SKILL_LIST.length);
       if (i % 4 === 0) self.coolDown = 2;
-      const choice = chooseAiMove({ difficulty, self, opp, round: (i % 22) + 1, rng });
+      const choice = chooseAiMove({ difficulty, self, opp, round: (i % MAX_ROUNDS) + 1, rng });
       assert.ok(ACTIONS.includes(choice.action));
       if (choice.action === 'skill') assert.equal(self.coolDown, 0);
       if (choice.buyIndex >= 0) {
@@ -114,7 +115,7 @@ test('AI：冷却中的技能被掩码，所有难度只返回合法行动与买
   }
 });
 
-test('AI：最后一回合的祈福被掩码，随机池中的模型都不会选择', () => {
+test('AI：最后两回合的祈福被掩码，随机池中的模型都不会选择', () => {
   const self = createFighter(0, 0);
   const opp = createFighter(1, 1);
   for (const difficulty of UNIFIED_AI_POLICY_ORDER) {
@@ -122,10 +123,19 @@ test('AI：最后一回合的祈福被掩码，随机池中的模型都不会选
       difficulty,
       self,
       opp,
-      round: MAX_ROUNDS - 1,
+      round: MAX_ROUNDS - 2,
       rng: () => 0.999999,
     });
     assert.equal(before.actionMask[ACTIONS.indexOf('pray')], 1);
+    const penultimate = chooseAiMove({
+      difficulty,
+      self,
+      opp,
+      round: MAX_ROUNDS - 1,
+      rng: () => 0.999999,
+    });
+    assert.equal(penultimate.actionMask[ACTIONS.indexOf('pray')], 0);
+    assert.notEqual(penultimate.action, 'pray');
     const last = chooseAiMove({
       difficulty,
       self,

@@ -21,7 +21,7 @@ from sim.scripted_prayer import (
 def _obs(round_number=1, gold=1000.0):
     row = np.zeros(41, dtype=np.float32)
     row[3] = gold / 1500.0
-    row[38] = round_number / 22.0
+    row[38] = round_number / 30.0
     return row
 
 
@@ -37,7 +37,7 @@ def test_paladin_rule_prioritizes_skill_then_switches_on_opponent_prayer_probabi
     state.opp_prayer_chance_pct = 20
     assert choose_paladin_action(action_mask, state) == ATTACK
 
-    # 第 22 回合祈福被禁用：即使追踪概率大于 0 也用格挡。
+    # 第 30 回合祈福被禁用：即使追踪概率大于 0 也用格挡。
     action_mask[PRAY] = 0
     assert choose_paladin_action(action_mask, state) == BLOCK
 

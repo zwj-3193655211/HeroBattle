@@ -77,7 +77,7 @@ def choose_berserker_buys(
     row_buy_mask: np.ndarray,
     state: BerserkerRuleState,
     *,
-    max_rounds: int = 22,
+    max_rounds: int = 30,
 ) -> list[int]:
     """返回 0 基装备下标列表；空列表表示本回合不购买。"""
     if state.pending_armor_purchase:
@@ -128,7 +128,7 @@ def scripted_berserker_actions(
     states: Sequence[BerserkerRuleState],
     rng: np.random.Generator,
     *,
-    max_rounds: int = 22,
+    max_rounds: int = 30,
 ) -> tuple[np.ndarray, list[list[int]]]:
     """批量产生规则模型动作与 0 基装备购买列表。"""
     obs = np.asarray(obs, dtype=np.float32)

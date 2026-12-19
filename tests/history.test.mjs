@@ -76,7 +76,7 @@ test('对局结束后自动存档，并可通过接口读取复盘', async (t) =
   assert.ok(item.id);
   assert.match(item.time, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   assert.equal(item.room, a.room);
-  assert.ok(item.rounds >= 1 && item.rounds <= 22, `回合数异常：${item.rounds}`);
+  assert.ok(item.rounds >= 1 && item.rounds <= 30, `回合数异常：${item.rounds}`);
   assert.equal(item.players.length, 2);
   assert.equal(item.players[0].name, '甲');
   assert.equal(item.players[1].name, '乙');

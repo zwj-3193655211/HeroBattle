@@ -373,7 +373,7 @@ def show_rules():
     旋风斩: 造成180伤害，冷却4回合
     沐浴神光: 不造成伤害，回复250血量，冷却3回合，可以打断敌人
     注：技能每使用一次冷却时间+1''')
-    print("8. 22回合时未决胜负，将按照血量优胜")
+    print("8. 30回合时未决胜负，将按照血量优胜")
     print("══════════════")
 
 
@@ -526,7 +526,7 @@ def start_game(player_name):
             hero.cool_down = max(0, hero.cool_down - 1)
         round_count += 1
         input("按回车继续...")
-        if round_count > 22:
+        if round_count > 30:
             print("\n════ 龙争虎斗点到为止 ════")
             if hero1.health > hero2.health:
                 print(f"🎉{hero1.name} 以血量优势获胜！")
@@ -540,7 +540,7 @@ def start_game(player_name):
                 save_achievement(player_name, "千载难逢")
             break
     print(f"\n════ 游戏结束 ════")
-    if round_count <= 22:
+    if round_count <= 30:
         if hero1.is_alive():
             print(f"🎉{hero1.name} 获胜！")
             save_rank(player_name, round_count - 1)

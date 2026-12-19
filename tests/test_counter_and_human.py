@@ -31,7 +31,7 @@ def make_obs(round_num: float = 1.0, overrides: dict[int, float] | None = None) 
     obs[6] = 180.0 / 200.0
     obs[8] = 225.0 / 300.0
     obs[19] = 0.70
-    obs[38] = round_num / 22.0
+    obs[38] = round_num / 30.0
     for idx, value in (overrides or {}).items():
         obs[int(idx)] = value
     return obs
@@ -91,7 +91,7 @@ class ScriptedCounterTest(unittest.TestCase):
 
     def test_batch_respects_masks(self) -> None:
         n = 32
-        obs = np.stack([make_obs(round_num=float(1 + i % 22)) for i in range(n)])
+        obs = np.stack([make_obs(round_num=float(1 + i % 30)) for i in range(n)])
         action_mask = np.ones((n, 5), dtype=np.float32)
         action_mask[:, 1] = 0.0
         buy_mask = np.zeros((n, 10), dtype=np.float32)

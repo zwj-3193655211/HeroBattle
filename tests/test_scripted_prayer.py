@@ -27,7 +27,7 @@ def make_obs(**overrides: float) -> np.ndarray:
     obs[0] = 1.0  # self hp ratio
     obs[3] = 1000.0 / 1500.0  # gold
     obs[19] = 0.8  # opp hp ratio
-    obs[38] = 1.0 / 22.0  # round 1
+    obs[38] = 1.0 / 30.0  # round 1
     for idx, value in overrides.items():
         obs[int(idx)] = value
     return obs
@@ -76,7 +76,7 @@ class ScriptedPrayerBuyTest(unittest.TestCase):
         obs[12] = 1.0  # ironwall
         self.assertEqual(choose_scripted_buy(obs, self.buy_mask, self.rng), BUY_PLATE_ARMOR)
 
-        obs[38] = 2.0 / 22.0
+        obs[38] = 2.0 / 30.0
         obs[3] = 850.0 / 1500.0
         self.assertEqual(choose_scripted_buy(obs, self.buy_mask, self.rng), BUY_IRON_ARMOR)
 

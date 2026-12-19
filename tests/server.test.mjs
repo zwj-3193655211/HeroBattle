@@ -153,7 +153,7 @@ test('完整流程：建房 → 加入 → 选将 → 买装备 → 对战至结
   assert.ok(end0.result);
   assert.ok(['win', 'lose'].includes(end0.result.outcome));
   assert.notEqual(end0.result.outcome, end1.result.outcome, '双方视角胜负相反');
-  assert.ok(end0.round >= 1 && end0.round <= 22, `回合数应在 1..22，实际 ${end0.round}`);
+  assert.ok(end0.round >= 1 && end0.round <= 30, `回合数应在 1..30，实际 ${end0.round}`);
   assert.ok(end0.log.length >= 2);
   assert.match(end0.log[end0.log.length - 1].lines[0], /🏁/);
   assert.ok(end0.log.some((block) => block.lines.includes('🛒 房主（刺客） 购买了「匕首」')));

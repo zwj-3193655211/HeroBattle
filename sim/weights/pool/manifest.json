@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "20261219-180843",
+  "updated_at": "20261219-190431",
   "selection": {
     "metric": "0.5 * vs_berserker_rule + 0.5 * vs_random - gate_penalty_if_failed",
     "gate_penalty": 0.05,
@@ -12,76 +12,84 @@
   },
   "models": [
     {
-      "id": "v8-moe-u2640",
-      "label": "MoE 全英雄 v8 u2640",
-      "file": "pool/v8-moe-u2640.json",
-      "checkpoint": "sim/runs/pool-v8-moe-pool2/ckpt_2640.pt",
-      "update": 2640,
+      "id": "v10-moe-u3400",
+      "label": "MoE 全英雄 v10 u3400",
+      "file": "pool/v10-moe-u3400.json",
+      "checkpoint": "sim/runs/round30-v10-moe/ckpt_3400.pt",
+      "update": 3400,
       "family": "moe",
       "temperature": 1.0,
       "random_action_rate": 0.0,
       "random_buy_rate": 0.0,
-      "rule_score": 0.947,
-      "random_score": 0.859,
-      "combined_score": 0.903,
-      "adjusted_score": 0.853,
+      "rule_score": 0.802,
+      "random_score": 0.919,
+      "combined_score": 0.8605,
+      "adjusted_score": 0.8105,
       "gate_passed": false,
-      "gate_note": "自战口径 hero_spread 0.474 未过；对随机 0.859 低于 0.92 门槛；口径未改",
-      "trained_against": "池式训练：10 模型随机池（moe-v4/v5/v6、v19/v20/v21b、research×4），规则 15% + 随机 5%",
-      "league_score": 0.7677
+      "gate_note": "自战口径 hero_spread 0.583 未过；口径未改",
+      "trained_against": "30 回合规则：10 模型随机池（含 v9/v25/v24/v26/research）规则 25% + 随机 5%",
+      "league_score": 0.7192,
+      "rules_note": "30 回合规则（AI 第 29–30 回合禁祈福）"
     },
     {
-      "id": "v23-tactician-u900",
-      "label": "战术家 v23 u900",
-      "file": "pool/v23-tactician-u900.json",
-      "checkpoint": "sim/runs/pool-v23-tactician-pool2/ckpt_0900.pt",
-      "update": 900,
+      "id": "v26-tactician-u660",
+      "label": "战术家 v26 u660",
+      "file": "pool/v26-tactician-u660.json",
+      "checkpoint": "sim/runs/round30-v26-tactician/ckpt_0660.pt",
+      "update": 660,
       "family": "tactician",
       "temperature": 1.0,
       "random_action_rate": 0.0,
       "random_buy_rate": 0.0,
-      "rule_score": 0.951,
-      "random_score": 0.958,
-      "combined_score": 0.954,
-      "adjusted_score": 0.904,
+      "rule_score": 0.82,
+      "random_score": 0.858,
+      "combined_score": 0.839,
+      "adjusted_score": 0.789,
       "gate_passed": false,
-      "gate_note": "仅自战口径 hero_spread 0.426 未过；口径未改",
-      "trained_against": "池式训练：11 模型随机池（含 moe-v7 u1880/u2240、moe-v6 u1840、v19/v20/v21/v21b、research×2），规则 15% + 随机 5%",
-      "league_score": 0.6783
+      "gate_note": "自战口径 hero_spread 0.513 未过；对随机 0.858 低于 0.92 门槛；口径未改",
+      "trained_against": "30 回合规则：池式训练（含 v9/v24/v25/research）规则 25% + 随机 5%",
+      "league_score": 0.6074,
+      "rules_note": "30 回合规则（AI 第 29–30 回合禁祈福）"
     },
     {
-      "id": "v19-tactician-u390",
-      "label": "战术家 v19 u390",
-      "file": "pool/v19-tactician-u390.json",
-      "checkpoint": "sim/runs/coevolution-v19-tactician-vs-moe-rule/ckpt_0390.pt",
-      "update": 390,
+      "id": "v24-tactician-u930",
+      "label": "战术家 v24 u930",
+      "file": "pool/v24-tactician-u930.json",
+      "checkpoint": "sim/runs/round30-v24-tactician/ckpt_0930.pt",
+      "update": 930,
       "family": "tactician",
       "temperature": 1.0,
       "random_action_rate": 0.0,
       "random_buy_rate": 0.0,
-      "rule_score": 0.96,
-      "random_score": 0.974,
-      "combined_score": 0.967,
-      "adjusted_score": 0.917,
+      "rule_score": 0.741,
+      "random_score": 0.955,
+      "combined_score": 0.8478,
+      "adjusted_score": 0.7977,
       "gate_passed": false,
-      "gate_note": "仅自战口径 hero_spread 未过（0.652）；口径未改",
-      "trained_against": "moe-v4-allheroes（对规则 45% + 狂战士规则 25% + 研究锚点 0.4 + 随机 0.1）"
+      "gate_note": "自战口径 hero_spread 0.386 未过；口径未改",
+      "trained_against": "30 回合规则：池式训练（10 模型随机池）规则 15% + 随机 5%",
+      "league_score": 0.437,
+      "rules_note": "30 回合规则（AI 第 29–30 回合禁祈福）"
     },
     {
-      "id": "v12-research-u050",
-      "label": "研究 v12 u050",
-      "file": "pool/v12-research-u050.json",
-      "checkpoint": "sim/runs/coevolution-v12-mixed-refine/policies/research/ckpt_0050.pt",
-      "update": 50,
+      "id": "r30-research-u060",
+      "label": "研究 30 回合 u060",
+      "file": "pool/r30-research-u060.json",
+      "checkpoint": "sim/runs/round30-research-new/ckpt_0060.pt",
+      "update": 60,
       "family": "research",
       "temperature": 1.0,
       "random_action_rate": 0.0,
       "random_buy_rate": 0.0,
-      "rule_score": 0.97,
-      "random_score": 0.949,
-      "combined_score": 0.9595,
-      "adjusted_score": 0.9595,
-      "gate_passed": true
+      "rule_score": 0.796,
+      "random_score": 0.888,
+      "combined_score": 0.842,
+      "adjusted_score": 0.792,
+      "gate_passed": false,
+      "gate_note": "自战口径 hero_spread 0.165 已过，但对随机 0.888 低于 0.92 门槛；口径未改",
+      "trained_against": "30 回合规则：池式训练（10 模型随机池）规则 15% + 随机 5%",
+      "league_score": 0.2056,
+      "rules_note": "30 回合规则（AI 第 29–30 回合禁祈福）"
     }
   ],
   "specialists_selection": {
@@ -122,6 +130,26 @@
       "id": "v21-tactician-u480",
       "reason": "被 v23-tactician-u900 取代（池联赛 0.6115 → 0.6783）",
       "at": "20261219-180843"
+    },
+    {
+      "id": "v8-moe-u2640",
+      "reason": "22 回合规则下训练，与 30 回合规则不匹配；被 v10-moe-u3400 取代",
+      "at": "20261219-190431"
+    },
+    {
+      "id": "v23-tactician-u900",
+      "reason": "22 回合规则下训练，与 30 回合规则不匹配；被 v26-tactician-u660 取代",
+      "at": "20261219-190431"
+    },
+    {
+      "id": "v19-tactician-u390",
+      "reason": "22 回合规则下训练，与 30 回合规则不匹配；被 v24-tactician-u930 取代",
+      "at": "20261219-190431"
+    },
+    {
+      "id": "v12-research-u050",
+      "reason": "22 回合规则下训练，与 30 回合规则不匹配；被 r30-research-u060 取代",
+      "at": "20261219-190431"
     }
   ],
   "league_selection": {
@@ -129,5 +157,7 @@
     "tool": "sim/runs/pool_league.py",
     "report": "sim/runs/pool-selection/league/",
     "note": "池联赛比“对规则/对随机”更能反映真实强度；后者已饱和"
-  }
+  },
+  "rule_rounds": 30,
+  "rule_note": "规则上限 30 回合；AI 从第 29 回合起禁祈福（最后两轮）；池内权重均为 30 回合规则下重训"
 }

@@ -8,7 +8,7 @@
 
 ## 0. 一句话现状
 
-- **平衡性重构已完成并验证通过**：普攻区间、暴击 1.5、成长型英雄特性、格挡成功改为格挡者打出一记普攻、技能/装备新数值、22 回合按「当前生命 / 初始生命」判定；游戏无生命上限、治疗不封顶。12-18 最新规则以 `HANDOFF_AI_TRAINING_LATEST.md` 和 `game.mjs` 为准：穿隙初始 20% 穿透，在对手选择格挡时触发（包括完全格挡与势均力敌，未格挡不触发），每次 +3 个百分点且攻击 +3，最多 6 层；狂怒每层暴击率 +2%、倍率 +0.08（满层 60% / 3.1×）。
+- **平衡性重构已完成并验证通过**：普攻区间、暴击 1.5、成长型英雄特性、格挡成功改为格挡者打出一记普攻、技能/装备新数值、30 回合按「当前生命 / 初始生命」判定；游戏无生命上限、治疗不封顶。12-18 最新规则以 `HANDOFF_AI_TRAINING_LATEST.md` 和 `game.mjs` 为准：穿隙初始 20% 穿透，在对手选择格挡时触发（包括完全格挡与势均力敌，未格挡不触发），每次 +3 个百分点且攻击 +3，最多 6 层；狂怒每层暴击率 +2%、倍率 +0.08（满层 60% / 3.1×）。
 - **无界面训练环境 `sim/hb-env.mjs` 已完成**（复用 `game.mjs`、双座位同时选动作同时结算、支持 JSON 行 worker 批量调用），并有自动化测试。
 - **统一人机对战与真人素材闭环已完成**：页面只保留单个「人机对战」入口，不再显示简单/一般/困难/研究档。服务端每次开局和重赛都从 `easy / normal / hard / research / counter` 内部权重池均匀随机选择，对局进行中不公开型号；结束后历史记录通过 `aiModel` 保存并显示本局真实模型型号。所有统一人机对局都会采集真人行动、购买、观测与终局素材。
 - **反打教师与新候选已接入训练**：`sim/scripted_counter.py` 实现“前段格挡/技能、后段祈福买装”的规则教师；`sim/human_data.py` 校正并加载旧真人记录。反打路线最佳点 `ppo-equipment-v27-counter-refine/ckpt_1120.pt` 已导出为 `sim/weights/counter.json`，但 PPO 最终仍偏向前期买甲，未保留完整反打路线，仅作为隐藏研究对手。
@@ -97,7 +97,7 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 | 治疗 | **没有生命上限，不封顶**；恢复、技能治疗、祈福与装备加血都直接增加当前生命 |
 | 格挡 | 基础格挡值 225（战士「铁壁」更高）；普攻伤害 `< 格挡值` → 完全格挡，**格挡者立刻打出一记普攻（格挡反击）**，不再反伤；伤害 `=` 格挡值 → 势均力敌，实际伤害 0 且不反击；伤害 `>` 格挡值 → 被攻击方只承受超出部分，不反击 |
 | 格挡反击 | 按格挡者自身攻击力计算 80%–100%、可暴击、受其特性影响；反击本身不能再被格挡 |
-| 22 回合判定 | 按**当前生命 / 初始生命**（`health / initialHealth`）判定胜负，比例相同平局；血量归零落败，同时归零「玉石俱焚」 |
+| 30 回合判定 | 按**当前生命 / 初始生命**（`health / initialHealth`）判定胜负，比例相同平局；血量归零落败，同时归零「玉石俱焚」 |
 | 装备 | 不限购买次数（可重复买同一件），不消耗行动，战斗中随时可买 |
 | 装备加血 | 购买时直接增加当前 `health`，不改变初始生命，也不存在上限 |
 
@@ -130,7 +130,7 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 | 5 | 沐浴神光 | 0 | 220 | 3 |
 
 > 数值来源：用户最初同意 160/155/175/145/180/200，随后指出“毁灭斩不够毁灭、冰爆 + 短冷却 + 法师叠层会超标”，最终用户拍板：**毁灭斩 200、冰爆 120、雷霆击 160**。
-> 核算依据（22 回合、按冷却递增规则）：施放次数 火球 6 / 雷霆 5 / 毁灭斩 4 / 冰爆 7 / 旋风 4；法师叠满时冰爆 120 的满层单次 156 < 火球基础 160，总伤 966 < 火球法师 1080。
+> 核算依据（30 回合、按冷却递增规则）：施放次数 火球 6 / 雷霆 5 / 毁灭斩 4 / 冰爆 7 / 旋风 4；法师叠满时冰爆 120 的满层单次 156 < 火球基础 160，总伤 966 < 火球法师 1080。
 > 注意：2026-12-17 拍板后 雷霆击 160 与火球术 160 同伤但冷却 3 对 2（用户明确选择 160，不要擅自再改）。
 
 ### 3.4 装备方案 B（`EQUIPMENT_POOL`，初始金币 1000，不限购）
@@ -154,13 +154,13 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 ## 4. 代码改动地图
 
 ### `game.mjs`（核心规则，约 470 行）
-- 导出常量：`MAX_ROUNDS=22`、`START_GOLD=1000`、`ACTIONS`、`BASE_BLOCK=225`、`CRIT_CHANCE=0.2`、`CRIT_MULT=1.5`、`ATTACK_MIN_RATE=0.8`、`HEAL_ACTION=250`、`TRAIT_PARAMS`、`HERO_TRAITS`、`HERO_POOL`（含 `trait_name/trait_desc`）、`SKILL_LIST`、`EQUIPMENT_POOL`、`ACTION_LABEL`、`RULES_TEXT`。
+- 导出常量：`MAX_ROUNDS=30`、`START_GOLD=1000`、`ACTIONS`、`BASE_BLOCK=225`、`CRIT_CHANCE=0.2`、`CRIT_MULT=1.5`、`ATTACK_MIN_RATE=0.8`、`HEAL_ACTION=250`、`TRAIT_PARAMS`、`HERO_TRAITS`、`HERO_POOL`（含 `trait_name/trait_desc`）、`SKILL_LIST`、`EQUIPMENT_POOL`、`ACTION_LABEL`、`RULES_TEXT`。
 - `Fighter`：`getAttack()` / `getBlockValue()` / `getFrenzyLayers()` / `getCritProfile()` / `getArcaneBonus()` / `getGraceBonus()` / `traitView()` / `toView()` / `buy(index)`（不限购）。
 - 内部函数：`rollBasicAttack()`（含守护暴击减免计算）、`critNoteOf()`、`addGuardStack()`、`addGrazeStack()`、`healAmount()`、`applyHeal()`。
 - `resolveRoundDetailed(a, b, rng)`：保持旧签名；内部 `counterAttack()` 处理格挡反击。
   - 事件 `outcome` 取值：`hit` / `fullBlock` / `counter` / `pierce` / `graze`；`fullBlock` 事件带 `block`，**不再有 `reflect` 字段**；`pierce`/`graze` 带 `block` 与 `effective`。
   - 事件顺序示例（甲攻击、乙格挡且完全格挡）：`attack(fullBlock)` → `attack(counter)` → `block`。
-- `judgeRound(a, b, round)`：22 回合按 `health / initialHealth` 比较（epsilon 1e-9），reason 文案含“血量比例”。
+- `judgeRound(a, b, round)`：30 回合按 `health / initialHealth` 比较（epsilon 1e-9），reason 文案含“血量比例”。
 - 导出 `resolveRound(a,b,rng)` 旧文本接口不变。
 
 ### 前端
@@ -178,7 +178,7 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 - `public/style.css`：新增 `.preview-trait`、`.pick .p-trait`、`.trait-hint`、`.chip.trait-chip` 小幅样式。
 
 ### 测试
-- `tests/game.test.mjs`：覆盖普攻区间/暴击 1.5、格挡反击、击穿、治疗不封顶、装备方案 B 价格与不限购、22 回合按初始生命比例判定、七个特性成长、事件结构、`toView`。
+- `tests/game.test.mjs`：覆盖普攻区间/暴击 1.5、格挡反击、击穿、治疗不封顶、装备方案 B 价格与不限购、30 回合按初始生命比例判定、七个特性成长、事件结构、`toView`。
 - `tests/server.test.mjs`：完整双客户端流程（刺客 950/120、匕首 130 → 金币 870、攻击 143、火球 160、events 校验）。
 - `tests/history.test.mjs`：未改动，仍通过。
 - `tests/hb-env.test.mjs`：6 项；固定 seed 复现、双座位同时结算、非法动作原子拒绝、60 局随机合法对局终止与零和奖励、compact 输出、worker 单局/向量命令。
@@ -212,7 +212,7 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 - 观测特征 **39 维**（`FEATURE_SIZE=39`）：每个座位 `[self 19 维, opp 19 维, round 1 维]`。
   - 单边 19 维 = 12 个标量：`hp_ratio, atk_norm(/300), max_hp_norm(/2500), gold_norm(/1500), skill_cd_norm(/10), skill_num_norm(/10), skill_dmg_norm(/200), skill_heal_norm(/250), block_norm(/300), crit_chance, crit_mult_norm(/2，狂怒高层可超过 1), trait_stacks_norm`（狂怒用 `getFrenzyLayers()` 的累计层数/20）+ 7 维特性 one-hot（`ironwall, guard, graze, arcane, frenzy, grace, deadly`）。
   - 精确顺序见 `FEATURE_NAMES`；JS 推理端必须复用同一顺序。
-- 胜负规则与服务器一致（22 回合、血量百分比），平局/同归于尽 `winner=null`、奖励 `[0,0]`。
+- 胜负规则与服务器一致（30 回合、血量百分比），平局/同归于尽 `winner=null`、奖励 `[0,0]`。
 
 ### 5.2 worker 协议（Python 训练进程用）
 

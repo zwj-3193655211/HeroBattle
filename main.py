@@ -44,7 +44,7 @@ def show_rules():
 
     print("\n【基本规则】")
     print("• 每个回合，玩家和敌人各有一次行动机会")
-    print("• 游戏最多进行22回合，超过则按剩余血量判定胜负")
+    print("• 游戏最多进行30回合，超过则按剩余血量判定胜负")
     print("• 当一方血量归零，另一方获胜")
     print("• 如果双方同时阵亡，则判定为玉石俱焚")
 
@@ -320,7 +320,7 @@ def start_online_battle(player_name, net, hero=None):
             input("按回车继续...")
 
             # 检查是否到达回合上限
-            if round_count > 22:
+            if round_count > 30:
                 print(f"\n════ 游戏结束 ════")
                 if hero.health > enemy_hero.health:
                     print(f"🎉{hero.name} 获胜！")
@@ -331,7 +331,7 @@ def start_online_battle(player_name, net, hero=None):
                 break
 
         # 游戏正常结束（有一方血量归零）
-        if round_count <= 22:
+        if round_count <= 30:
             print(f"\n════ 游戏结束 ════")
             if not hero.is_alive() and not enemy_hero.is_alive():
                 print(f"☠️玉石俱焚！游戏结束！")

@@ -70,7 +70,7 @@ def choose_counter_buy(
     hp_ratio = max(0.0, float(row_obs[0]))
     attack_norm = float(row_obs[1])
     opp_hp_ratio = max(0.0, float(row_obs[19]))
-    round_num = float(row_obs[38]) * 22.0
+    round_num = float(row_obs[38]) * 30.0
     deadly = float(row_obs[18]) > 0.5
     tank_trait = float(row_obs[12]) > 0.5 or float(row_obs[13]) > 0.5
 
@@ -130,7 +130,7 @@ def choose_counter_action(
     skill_damage = float(row_obs[6])
     skill_heal = float(row_obs[7])
     opp_hp_ratio = max(0.0, float(row_obs[19]))
-    round_num = float(row_obs[38]) * 22.0
+    round_num = float(row_obs[38]) * 30.0
 
     skill_ok = _legal(row_action_mask, SKILL)
     heal_ok = _legal(row_action_mask, HEAL)

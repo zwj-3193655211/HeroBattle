@@ -2,6 +2,26 @@
 
 更新日期为 2026-12-18。完整实验轨迹和早期结果见 [HANDOFF_SCRATCH_TRAINING.md](D:/HeroBattle/HANDOFF_SCRATCH_TRAINING.md)。
 
+## 2026-12-19 决胜回合 22 → 30 + AI 最后两轮禁祈福 + 全池重训
+
+- **规则改动**：`game.mjs` 的 `MAX_ROUNDS` 由 22 改为 **30**（血量比例判定文案同步）；`README.md` / `public/index.html` / `HANDOFF.md` / `main.py` / `hero_battle.py` 同步。
+- **AI 行动掩码**：用户确认落地为「上限 30 回合，AI 从第 29 回合起禁祈福（最后两轮）」。`sim/hb-env.mjs` 的 `buildActionMask` 改为 `round >= MAX_ROUNDS - 1`（即第 29、30 回合禁祈福），服务端与训练环境共用。测试同步（`tests/hb-env.test.mjs`、`tests/ai.test.mjs`：第 28 回合可祈福、第 29/30 回合不可）。
+- **模型必须重训**：观测的 `round_norm = round / MAX_ROUNDS` 从 `round/22` 变为 `round/30`，旧权重尺度失配且对局长度变了。实测旧池权重在 30 回合规则下：`v23-tactician-u900` 对规则 0.951 → **0.643**、对随机 0.958 → 0.9415；`v8-moe-u2640` 对规则 0.947 → **0.669**、对随机 0.859 → 0.824。规则教师脚本（`scripted_berserker`、`scripted_paladin`、`scripted_counter`、`scripted_prayer`）的 `max_rounds` 默认值与 `round_norm` 反推除数同步改为 30。
+- **重训（全部沿用池式训练口径：10 个模型随机池、无固定强对手、无自弈；规则对手 15–25% + 随机 5%）**：
+  | 训练目录 | 起点 | 轮数 | 最佳检查点（规则/随机/综合） |
+  |---|---|---:|---|
+  | `round30-v9-moe` | v8 u2640 | 400 | v9-moe-u3040 = 0.799 / 0.893 / 0.846 |
+  | `round30-v24-tactician` | v23 u900 | 300 | v24-tactician-u930 = 0.741 / 0.955 / 0.848 |
+  | `round30-v25-tactician` | v19 u390 | 300 | v25-tactician-u420 = 0.786 / 0.959 / 0.872 |
+  | `round30-research-new` | research u050（128×128 结构） | 250 | r30-research-u060 = 0.796 / 0.888 / 0.842 |
+  | `round30-v10-moe` | v9 u3040（规则 25%） | 400 | **v10-moe-u3400 = 0.802 / 0.919 / 0.8605**（联赛 0.7192） |
+  | `round30-v26-tactician` | v25 u420（规则 25%） | 300 | **v26-tactician-u660 = 0.820 / 0.858 / 0.839**（联赛 0.6074） |
+- **30 回合下的新常态**：对 `berserker-rule` 几乎全部打满 30 回合（`mean_rounds ≈ 29.997`），由血量比例判定；对随机 `mean_rounds ≈ 24.5`。因此对规则分数从 22 回合时代的 ~0.95 落到 0.74–0.84 区间。
+- **池联赛（30 回合，8 个对手双向各 1000 局取均值）**：v10-u3400 0.7192、v10-u3360 0.7095、v26-u660 0.6074、v24-u930 0.4370、v25-u420 0.2391、research-u060 0.2056。存档 `sim/runs/pool-selection/league/r30-*.json`。
+- **新池**（脚本 `sim/runs/apply_rule30_pool.py`）：随机池仍是 5 个内部对手——`v10-moe-u3400`（MoE）、`v26-tactician-u660`、`v24-tactician-u930`、`r30-research-u060`、`berserker-rule`。旧 22 回合规则的四份权重（`v8-moe-u2640`、`v23-tactician-u900`、`v19-tactician-u390`、`v12-research-u050`）移入 `sim/weights/pool/_retired/`；manifest 备份 `manifest.json.bak-20261219-190431`，新增 `rule_rounds: 30` 与 `rule_note`。
+- **线上验证**：8010 服务重启（新 PID 37660，错误日志为空）；`/api/selfplay` 的 `policyIds` = 5 个新对手、`policyErrors` 为空；真实互搏抽到 `v24-tactician-u930 vs berserker-rule`，v24 获胜且 `rounds=30`、`failures=0`。建房 `/api/state` 返回 `meta.maxRounds=30`、规则文案含「30 回合」。
+- **测试**：`node --test` 87 项通过；`pytest -q` 58 项通过。
+
 ## 2026-12-19 池式训练第二轮（v23 tactician / v8 MoE）+ 强化模型入池（最终状态）
 
 - **第二轮池式训练**（对手池同样不含固定强对手、不含自弈）：

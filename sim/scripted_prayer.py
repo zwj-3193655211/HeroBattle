@@ -61,7 +61,7 @@ def choose_scripted_buy(
     gold = float(row_obs[3]) * 1500.0
     hp_ratio = float(row_obs[0])
     attack_norm = float(row_obs[1])
-    round_num = float(row_obs[38]) * 22.0
+    round_num = float(row_obs[38]) * 30.0
     deadly = float(row_obs[18]) > 0.5
     tank_trait = float(row_obs[12]) > 0.5 or float(row_obs[13]) > 0.5
     sword_ok = float(row_buy_mask[BUY_DESTINY_SWORD]) > 0.5
@@ -118,7 +118,7 @@ def choose_scripted_action(
 ) -> int:
     hp_ratio = max(0.0, float(row_obs[0]))
     opp_hp_ratio = max(0.0, float(row_obs[19]))
-    round_num = float(row_obs[38]) * 22.0
+    round_num = float(row_obs[38]) * 30.0
     skill_ok = float(row_action_mask[SKILL]) > 0.5
     skill_is_damage = float(row_obs[6]) > 0.01
     skill_is_heal = float(row_obs[7]) > 0.01

@@ -110,13 +110,15 @@ test('hb-env：非法动作与买不起的装备会先整体校验并拒绝，�
 test('hb-env：模型动作掩码只在最后一回合禁止祈福', () => {
   const env = new HeroBattleEnv();
   env.reset({ heroes: [2, 0], skills: [0, 0], seed: 1 });
-  env.round = 21;
+  env.round = 28;
   assert.deepEqual(env.actionMask(0), [1, 1, 1, 1, 1]);
-  env.round = 22;
-  assert.deepEqual(env.actionMask(0), [1, 1, 0, 1, 1], '第 22 回合的祈福被恢复严格支配');
+  env.round = 29;
+  assert.deepEqual(env.actionMask(0), [1, 1, 0, 1, 1], '第 29 回合起不再向模型开放祈福');
+  env.round = 30;
+  assert.deepEqual(env.actionMask(0), [1, 1, 0, 1, 1], '第 30 回合同样禁祈福');
 });
 
-test('hb-env：随机合法对局都能在 22 回合内结束，零和奖励、结果自洽', () => {
+test('hb-env：随机合法对局都能在 30 回合内结束，零和奖励、结果自洽', () => {
   const actionRng = makeRng(20261217);
   for (let seed = 1; seed <= 60; seed++) {
     const env = new HeroBattleEnv();
@@ -140,9 +142,9 @@ test('hb-env：随机合法对局都能在 22 回合内结束，零和奖励、�
       });
       out = env.step(actions);
     }
-    assert.equal(env.done, true, `seed ${seed} 应在 22 回合内结束`);
-    assert.ok(out.round >= 1 && out.round <= 22);
-    assert.ok(out.observation.round >= 1 && out.observation.round <= 22);
+    assert.equal(env.done, true, `seed ${seed} 应在 30 回合内结束`);
+    assert.ok(out.round >= 1 && out.round <= 30);
+    assert.ok(out.observation.round >= 1 && out.observation.round <= 30);
     assert.equal(out.rewards[0] + out.rewards[1], 0, '零和奖励');
     if (out.result.type === 'win') {
       assert.ok([0, 1].includes(out.winner));

@@ -9,7 +9,7 @@
 * 祈福概率为 0 时选择格挡：此时狂战士规则只会普攻，格挡可以吃掉普攻并反击；
 * 祈福概率大于 0 时选择普攻：对手若祈福就被打断，若普攻则把祈福概率降低 15，
   直到重新归零，再回到格挡；
-* 第 22 回合共享动作掩码禁止祈福，双方都无法祈福，技能冷却时选择格挡。
+* 第 30 回合共享动作掩码禁止祈福，双方都无法祈福，技能冷却时选择格挡。
 
 动作/购买接口与 ``scripted_berserker.py`` 一致：购买输出是环境使用的 0 基装备
 下标列表，因为首回合会同时购买两件装备。
@@ -64,7 +64,7 @@ def choose_paladin_action(
         if state.opp_prayer_chance_pct <= int(block_threshold_pct):
             return BLOCK if _legal(row_action_mask, BLOCK) else ATTACK
         return ATTACK if _legal(row_action_mask, ATTACK) else BLOCK
-    # 第 22 回合祈福被掩码禁用：对手（狂战士规则）也不能祈福，用格挡吃普攻。
+    # 第 30 回合祈福被掩码禁用：对手（狂战士规则）也不能祈福，用格挡吃普攻。
     if _legal(row_action_mask, BLOCK):
         return BLOCK
     if _legal(row_action_mask, ATTACK):
@@ -78,7 +78,7 @@ def choose_paladin_buys(
     row_buy_mask: np.ndarray,
     state: PaladinRuleState,
     *,
-    max_rounds: int = 22,
+    max_rounds: int = 30,
 ) -> list[int]:
     """返回 0 基装备下标列表；只有首回合购买巨斧与铁甲。"""
     if state.opening_purchase_done:
@@ -123,7 +123,7 @@ def scripted_paladin_actions(
     states: Sequence[PaladinRuleState],
     rng: np.random.Generator | None = None,
     *,
-    max_rounds: int = 22,
+    max_rounds: int = 30,
     block_threshold_pct: int = BLOCK_PRAYER_THRESHOLD_PCT,
 ) -> tuple[np.ndarray, list[list[int]]]:
     """批量产生规则模型动作与 0 基装备购买列表（rng 仅为接口兼容保留）。"""
