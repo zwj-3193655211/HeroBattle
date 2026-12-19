@@ -11,7 +11,7 @@
   <link rel="icon" href="/crest.png">
   <link rel="preload" href="/heroes.png" as="image">
   <link rel="preload" href="/valley.png" as="image">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=20261218b">
 </head>
 <body>
 <div id="app">
@@ -42,6 +42,7 @@
           <div aria-live="polite">
             <h2 class="ornament" id="preview-name">战士</h2>
             <div class="attributes" id="preview-stats"></div>
+            <div class="preview-trait" id="preview-trait"></div>
           </div>
           <button id="hero-next" aria-label="下一位英雄"><i class="ico arrow"></i></button>
         </div>
@@ -57,6 +58,21 @@
             <button id="btn-roll" title="随机名号" aria-label="随机名号"><i class="ico dice"></i></button>
           </div>
           <button id="btn-create" class="btn primary block"><i class="ico dual"></i>创建房间</button>
+          <button id="btn-create-duel" class="btn block duel-btn"><i class="ico shield"></i>创建决斗房间</button>
+          <p class="duel-entry-hint">决斗模式：公开对手英雄与所用技能，结算前隐藏当前生命、攻击与金币，行动和伤害结果照常公开</p>
+
+          <div class="ai-entry" aria-label="人机对战">
+            <div class="ai-entry-title">人机对战</div>
+            <button id="btn-ai-game" class="btn ai-unified-btn" type="button" title="每次随机分配内部模型，不在界面显示模型身份">
+              <b>人机对战</b>
+              <small>随机对手 · 每局积累真实对战素材</small>
+            </button>
+            <button id="btn-ai-duel" class="btn ai-unified-btn ai-duel-btn" type="button" title="人机决斗：公开 AI 对手的英雄与所用技能，结算前隐藏其当前生命、攻击与金币">
+              <b>人机决斗</b>
+              <small>公开对手英雄与技能 · 隐藏当前生命、攻击与金币</small>
+            </button>
+            <button class="tactics-link" id="btn-tactics" type="button"><i class="ico book"></i><span>开局前先看战术速览</span><span aria-hidden="true">›</span></button>
+          </div>
 
           <div class="divider">或加入好友房间</div>
 
@@ -79,13 +95,62 @@
       </div>
       <ul class="rules-list">
         <li>每回合双方同时秘密选择一项行动：攻击 / 技能 / 祈福 / 恢复 / 格挡，双方都提交后一起结算。</li>
-        <li>攻击：造成 [攻击力-30, 攻击力] 的随机伤害，有 20% 概率暴击（伤害翻倍）。</li>
-        <li>技能：造成固定伤害或回复 250 生命；使用后进入冷却，每多用一次冷却 +1。</li>
-        <li>祈福：攻击 +20、金币 +100；恢复：回复 250 生命。二者若被对手攻击或技能命中则被打断。</li>
-        <li>格挡：抵挡最多 225 点普攻伤害；伤害低于 225 时完全格挡并反弹，超过 225 则只受超出部分。</li>
-        <li>购买装备：花费金币永久提升攻击 / 生命，不消耗行动，战斗中随时可买。</li>
-        <li>22 回合仍未分胜负则按剩余血量判定；血量归零则落败，双方同时归零为「玉石俱焚」。</li>
+        <li>攻击：造成 [攻击力×80%（向上取整）, 攻击力] 的随机伤害，有 20% 概率暴击（伤害 ×1.5；技能不会暴击）。</li>
+        <li>技能：伤害技能造成固定伤害并无视格挡；治疗技能「沐浴神光」回复 220 生命，不会打断对手的祈福或恢复。技能不会暴击，使用后进入冷却，每多用一次冷却 +1。</li>
+        <li>祈福：金币 +100，并有 50% 概率攻击 +10、50% 概率生命 +150；恢复行动回复 250 生命。二者只有被对手选择普攻或伤害技能时才会被打断，纯治疗技能不会打断。游戏没有生命上限，治疗可以超过初始生命。</li>
+        <li>格挡：抵挡最多 225 点普攻伤害（战士「铁壁」更高）；伤害低于格挡值时，被攻击方完全格挡，格挡者立刻打出一次普攻反击；刚好相等时被攻击方不扣血且不触发反击；高于格挡值时，被攻击方只承受超出部分。</li>
+        <li>购买装备：花费金币永久提升攻击 / 生命，不消耗行动、不限购买次数，战斗中随时可买。</li>
+        <li>英雄特性（可成长）：铁壁每次完全格挡 +5 格挡值；守护受到命中暴击后获得「庇佑」并叠加守护：每层所受暴击倍率 −0.25，最多 4 层（累计 −0.25、−0.50、−0.75、−1.00），按 max(1, 攻击者当前暴击倍率 − 守护减免) 结算；庇佑保留到后续回合，使下一次普攻或格挡反击必定暴击，伤害技能仍不会暴击；穿隙在对手选择格挡时触发（包括完全格挡与势均力敌），实际伤害 = 溢出部分 + 四舍五入(被格挡部分 × 当前穿透率)，初始穿透 20%，每次触发 +3 个百分点且攻击力 +3（最多 6 层，最高 38%）；未格挡不触发也不叠层；奥术专注每次施法提高后续技能效果（含技能治疗，不含通用恢复）；狂怒按累计已损失生命 / 初始生命叠层（每 10% 一层，永久保留，最多 20 层，每层暴击率 +2%、暴击倍率 +0.08）；圣疗每次成功治疗提高后续治疗（恢复与治疗技能都生效）；致命攻击力 +10%。</li>
+        <li>22 回合仍未分胜负则按「当前生命 / 初始生命」的比例判定；血量归零则落败，双方同时归零为「玉石俱焚」。</li>
       </ul>
+    </dialog>
+
+    <dialog class="panel tactics" id="tactics" aria-labelledby="tactics-title">
+      <div class="topbar tactics-head">
+        <div>
+          <p class="eyebrow">FIRST ROUND GUIDE</p>
+          <h2 id="tactics-title">三步看懂战斗节奏</h2>
+          <p class="tactics-intro">双方同时秘密选择行动。读懂对手的选择倾向，再决定进攻、格挡或积累资源。</p>
+        </div>
+        <form method="dialog"><button class="btn small">关闭</button></form>
+      </div>
+
+      <div class="counter-cycle" aria-label="行动克制关系">
+        <article class="cycle-card cycle-attack">
+          <span class="cycle-icon"><i class="ico sword"></i></span>
+          <div><h3>攻击</h3><p>80%–100% 攻击力，20% 暴击 ×1.5；命中会打断祈福与恢复</p></div>
+          <span class="cycle-tag">压制蓄势</span>
+        </article>
+        <article class="cycle-card cycle-block">
+          <span class="cycle-icon"><i class="ico shield"></i></span>
+          <div><h3>格挡</h3><p>低于格挡值：完全格挡并反击；高于格挡值：被攻击方承受超出部分</p></div>
+          <span class="cycle-tag">克制普攻</span>
+        </article>
+        <article class="cycle-card cycle-pray">
+          <span class="cycle-icon"><i class="ico light"></i></span>
+          <div><h3>祈福 / 恢复</h3><p>格挡无法打断；祈福得金币与成长，恢复行动回 250 生命</p></div>
+          <span class="cycle-tag">恢复与成长</span>
+        </article>
+      </div>
+      <p class="cycle-summary">克制循环 <b>普攻</b><span aria-hidden="true">→</span><b>祈福 / 恢复</b><span aria-hidden="true">→</span><b>格挡</b><span aria-hidden="true">→</span><b>普攻</b></p>
+
+      <div class="tactics-details">
+        <section class="tactics-rule">
+          <h3><i class="ico magic"></i>技能与恢复要分清</h3>
+          <p>伤害技能无视格挡，也能打断祈福与恢复；技能不会暴击。治疗技能「沐浴神光」回复 220 生命，不会打断对手的祈福或恢复；通用「恢复」行动回复 250 生命。技能使用后进入冷却，每多用一次冷却 +1。</p>
+        </section>
+        <section class="tactics-rule gear-route">
+          <h3><i class="ico chest"></i>装备路线：先保命，再补攻击</h3>
+          <div class="gear-steps"><span>初始 1000 金</span><b aria-hidden="true">→</b><span>祈福成功 +100 金</span><b aria-hidden="true">→</b><span>1100 金神装</span></div>
+          <p>购买装备不消耗行动、不限次数。低阶装备可灵活补强；560 金巨斧、700 金命运圣剑偏进攻，800 金板甲补足中档生命；攒到 1100 金后，两件神装都兼顾生存，泰坦之心偏生命，荆棘护盾兼顾攻击与生命。</p>
+          <div class="gear-tiers">
+            <div class="gear-tier"><b>起步件</b><span>匕首 130（+10 攻）<br>布甲 100（+120 生命）<br>长剑 300（+24 攻）<br>铁甲 440（+600 生命）</span></div>
+            <div class="gear-tier"><b>中阶件</b><span>巨斧 560（+58 攻）<br>命运圣剑 700（+75 攻）<br>板甲 800（+1200 生命）</span></div>
+            <div class="gear-tier"><b>1100 神装</b><span>泰坦之心（+3000 生命）<br>荆棘护盾（+80 攻、+1600 生命）</span></div>
+          </div>
+        </section>
+      </div>
+      <p class="tactics-footnote">格挡边界：普攻伤害低于格挡值时，被攻击方完全格挡并反击；刚好相等时，被攻击方受到 0 点伤害且不触发反击；高于格挡值时，被攻击方只承受超出部分。</p>
     </dialog>
   </section>
 
@@ -139,11 +204,13 @@
         <span class="pill" id="select-opp-status">对手选择中…</span>
       </div>
       <div class="pick-grid" id="hero-grid"></div>
+      <p class="hint center trait-hint" id="select-trait-desc">选择英雄查看成长特性</p>
 
       <div class="section-head">
         <h2>选择技能</h2>
       </div>
       <div class="pick-grid skill-grid" id="skill-grid"></div>
+      <p class="duel-banner hidden" id="select-duel-banner">决斗模式 · 公开对手英雄与技能，当前属性与血条在结算前隐藏，行动、伤害与治疗结果照常公开</p>
 
       <button id="btn-confirm-select" class="btn primary block big" disabled>确认出战</button>
       <p class="hint center" id="select-hint">双方都确认后自动开战。</p>
@@ -153,7 +220,7 @@
   <!-- ═══════════ 战斗 ═══════════ -->
   <section class="screen hidden" id="screen-battle">
     <div class="topbar">
-      <span class="tag">房间 <b id="battle-room">----</b></span>
+      <span class="tag"><span id="battle-room-label">房间</span> <b id="battle-room">----</b></span>
       <span class="round-pill" id="battle-round">第 1 回合</span>
       <button class="btn ghost small" id="btn-leave-battle">离开</button>
     </div>
@@ -165,6 +232,7 @@
         <button id="btn-stage-skip" class="stage-tool" type="button" aria-label="跳过演出" title="跳过演出"><i class="ico skip"></i></button>
       </div>
     </div>
+    <p class="duel-banner hidden" id="battle-duel-banner">决斗模式 · 公开对手英雄与技能 · 当前生命、攻击、金币与血条隐藏 · 行动及伤害/治疗结果照常公开</p>
 
     <div class="arena">
       <div class="fighter enemy" id="fighter-enemy">
@@ -209,6 +277,19 @@
       </div>
     </div>
 
+    <details class="battle-guide">
+      <summary>新手提示 · 行动克制与装备购买</summary>
+      <p class="guide-start">每回合双方同时选择行动。普攻造成攻击力 80%–100% 的伤害，20% 概率暴击 ×1.5；购买装备不消耗行动。</p>
+      <div class="guide-grid">
+        <p><b>格挡克普攻</b> · 普攻最终伤害低于格挡值时，被攻击方完全格挡，并由格挡者反击；高于格挡值时，被攻击方只承受超出部分。刚好等于格挡值时，被攻击方不扣血，也不会触发反击。</p>
+        <p><b>普攻克祈福、恢复</b> · 被普攻或伤害技能命中会打断祈福与恢复。</p>
+        <p><b>祈福、恢复克格挡</b> · 格挡不会打断这两种行动。祈福成功获得 100 金币，并随机增加攻击或生命。</p>
+        <p><b>技能把握时机</b> · 伤害技能无视格挡，也能打断祈福与恢复；技能不会暴击。治疗技能「沐浴神光」回复 220 生命，通用「恢复」行动回复 250 生命，二者都不会打断对手的蓄势。技能使用后进入冷却，每多用一次冷却 +1。</p>
+        <p><b>势均力敌</b> · 普攻伤害刚好等于格挡值时，被攻击方实际受到 0 点伤害，不触发反击。</p>
+      </div>
+      <p class="guide-shop"><b>购买装备</b> · 点击“装备商店”查看价格和加成。购买不消耗行动，可重复购买。初始金币 1000，祈福成功再得 100 金币；攒到 1100 金币可购买神装。泰坦之心 +3000 生命，荆棘护盾 +80 攻/+1600 生命；800 金板甲 +1200 生命，700 金命运圣剑 +75 攻，560 金巨斧 +58 攻。</p>
+    </details>
+
     <div class="log" id="battle-log" aria-live="polite"></div>
   </section>
 
@@ -224,8 +305,12 @@
         <button class="tab active" data-tab="matches">战绩列表</button>
         <button class="tab" data-tab="rank">排行榜</button>
       </div>
-      <div id="history-list" class="history-list"></div>
-      <div id="rank-list" class="rank-list hidden"></div>
+      <div id="history-list" class="history-list">
+        <p class="hint center">正在读取战绩…</p>
+      </div>
+      <div id="rank-list" class="rank-list hidden">
+        <p class="hint center">正在读取排行榜…</p>
+      </div>
     </div>
   </section>
 
@@ -266,7 +351,7 @@
     <div class="sheet-head">
       <div>
         <h2>装备商店</h2>
-        <p class="hint">购买装备不消耗行动 · 你的金币 <b id="shop-gold">0</b></p>
+        <p class="hint">购买装备不消耗行动 · 不限购买次数 · 你的金币 <b id="shop-gold">0</b></p>
       </div>
       <button class="btn ghost small" id="btn-shop-close">关闭</button>
     </div>
@@ -277,7 +362,7 @@
 </div>
 
 <script src="/heroes.js"></script>
-<script src="/stage.js"></script>
-<script src="/app.js"></script>
+<script src="/stage.js?v=20261218b"></script>
+<script src="/app.js?v=20261218b"></script>
 </body>
 </html>

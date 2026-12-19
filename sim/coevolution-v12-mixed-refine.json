@@ -1,0 +1,43 @@
+{
+  "name": "coevolution-v12-mixed-refine",
+  "participants": [
+    {
+      "name": "tactician",
+      "checkpoint": "runs/coevolution-v11-rule-focus/policies/tactician/ckpt_0160.pt",
+      "lr": 0.00008,
+      "temperature": 1.0,
+      "human_action_coef": 0.01,
+      "human_buy_coef": 0.02
+    },
+    {
+      "name": "easy",
+      "checkpoint": "runs/coevolution-v11-rule-focus/policies/easy/ckpt_0160.pt",
+      "lr": 0.00003,
+      "temperature": 1.0
+    },
+    {
+      "name": "normal",
+      "checkpoint": "runs/coevolution-v11-rule-focus/policies/normal/ckpt_0160.pt",
+      "lr": 0.00003,
+      "temperature": 1.0
+    },
+    {
+      "name": "hard",
+      "checkpoint": "runs/coevolution-v11-rule-focus/policies/hard/ckpt_0160.pt",
+      "lr": 0.00003,
+      "temperature": 1.0
+    },
+    {
+      "name": "research",
+      "checkpoint": "runs/coevolution-v11-rule-focus/policies/research/ckpt_0160.pt",
+      "lr": 0.00003,
+      "temperature": 1.0
+    },
+    {
+      "name": "counter",
+      "checkpoint": "runs/coevolution-v11-rule-focus/policies/counter/ckpt_0160.pt",
+      "lr": 0.00003,
+      "temperature": 1.0
+    }
+  ]
+}

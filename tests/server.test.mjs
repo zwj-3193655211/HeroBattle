@@ -81,14 +81,17 @@ test('完整流程：建房 → 加入 → 选将 → 买装备 → 对战至结
   assert.equal(s0.body.state.opponent.hero.name, '战士');
   assert.ok(s0.body.state.log.length >= 1);
 
-  // 买装备：匕首 100 → 金币 900、攻击 +10
+  // 买装备：匕首 130 → 金币 870；刺客「致命」攻击 ×1.1：(120+10)×1.1 = 143
   const buy = await post('/api/buy', { room: c.room, token: c.token, index: 0 });
   assert.equal(buy.ok, true);
-  const buyFail = await post('/api/buy', { room: c.room, token: c.token, index: 4 });
-  assert.equal(buyFail.ok, false, '命运圣剑 1100 买不起');
+  const buyFail = await post('/api/buy', { room: c.room, token: c.token, index: 6 });
+  assert.equal(buyFail.ok, false, '泰坦之心 1100 买不起');
   s0 = await state(c.room, c.token);
-  assert.equal(s0.body.state.you.hero.gold, 900);
-  assert.equal(s0.body.state.you.hero.attack_power, 140);
+  assert.equal(s0.body.state.you.hero.gold, 870);
+  assert.equal(s0.body.state.you.hero.attack_power, 143);
+  assert.equal(s0.body.state.you.hero.trait.id, 'deadly');
+  assert.equal(s0.body.state.you.hero.initial_health, 950);
+  assert.deepEqual(s0.body.state.logNotes, ['🛒 房主（刺客） 购买了「匕首」']);
 
   // 第一回合：房主用技能，对手格挡 → 冷却 2-1=1
   let r = await post('/api/action', { room: c.room, token: c.token, action: 'skill' });
@@ -107,12 +110,14 @@ test('完整流程：建房 → 加入 → 选将 → 买装备 → 对战至结
   assert.equal(s0.body.state.you.submitted, false);
   assert.equal(s0.body.state.log.length, 2);
 
-  // 回合块带双方行动与结构化事件，供前端水墨舞台演出
+  // 回合块带双方行动与结构化事件，供前端像素战斗舞台演出
   const blk = s0.body.state.log[1];
   assert.equal(blk.round, 1);
   assert.deepEqual(blk.actions, ['skill', 'block']);
+  assert.equal(blk.lines[0], '🛒 房主（刺客） 购买了「匕首」');
+  assert.deepEqual(blk.notes, [{ actor: 0, line: '🛒 房主（刺客） 购买了「匕首」' }]);
   assert.deepEqual(blk.events, [
-    { type: 'skill', actor: 0, target: 1, skill: '火球术', damage: 130 },
+    { type: 'skill', actor: 0, target: 1, skill: '火球术', damage: 160 },
     { type: 'block', actor: 1 },
   ]);
   s1 = await state(c.room, j.token);
@@ -151,6 +156,13 @@ test('完整流程：建房 → 加入 → 选将 → 买装备 → 对战至结
   assert.ok(end0.round >= 1 && end0.round <= 22, `回合数应在 1..22，实际 ${end0.round}`);
   assert.ok(end0.log.length >= 2);
   assert.match(end0.log[end0.log.length - 1].lines[0], /🏁/);
+  assert.ok(end0.log.some((block) => block.lines.includes('🛒 房主（刺客） 购买了「匕首」')));
+  const replay = await (await fetch(`${base}/api/history/${encodeURIComponent(end0.result.recordId)}`)).json();
+  assert.equal(
+    replay.match.log.flatMap((block) => block.lines).filter((line) => line === '🛒 房主（刺客） 购买了「匕首」').length,
+    1,
+    '复盘包含己方购买，且不会重复追加',
+  );
 
   // 结算后不能再行动
   assert.equal((await post('/api/action', { room: c.room, token: c.token, action: 'attack' })).ok, false);
@@ -178,6 +190,160 @@ test('完整流程：建房 → 加入 → 选将 → 买装备 → 对战至结
   assert.equal(s0.status, 404);
 });
 
+test('决斗模式：进行中隐藏对手当前状态，但保留行动与伤害战报，结算后完整复盘', async (t) => {
+  const { base } = await startTestServer(t);
+  const { post, state } = makeClient(base);
+
+  const c = await post('/api/create', { name: '甲', mode: 'duel' });
+  assert.equal(c.ok, true);
+  assert.equal(c.mode, 'duel');
+  const j = await post('/api/join', { name: '乙', room: c.room });
+  assert.equal(j.ok, true);
+
+  assert.equal((await post('/api/select', { room: c.room, token: c.token, heroIndex: 5, skillIndex: 0 })).ok, true);
+  assert.equal((await post('/api/select', { room: c.room, token: j.token, heroIndex: 6, skillIndex: 5 })).ok, true);
+
+  let s0 = await state(c.room, c.token);
+  let s1 = await state(c.room, j.token);
+  assert.equal(s0.body.state.phase, 'playing');
+  assert.equal(s0.body.state.mode, 'duel');
+  assert.equal(s0.body.state.opponent.hero, null, '进行中只公开英雄身份，不暴露对手当前属性');
+  assert.equal(s1.body.state.opponent.hero, null);
+  assert.deepEqual(s0.body.state.opponent.heroIdentity, { name: '战士', skill: '沐浴神光' });
+  assert.deepEqual(s1.body.state.opponent.heroIdentity, { name: '刺客', skill: '火球术' });
+  const logTextDuringPlay = JSON.stringify(s0.body.state.log);
+  assert.match(logTextDuringPlay, /甲（刺客 · 火球术） 对阵 乙（战士 · 沐浴神光）/, '开局战报公开双方英雄与技能');
+
+  // 购买只改变自己的权威状态，对手仍只能看到空英雄与中性战报
+  assert.equal((await post('/api/buy', { room: c.room, token: c.token, index: 0 })).ok, true);
+  s0 = await state(c.room, c.token);
+  s1 = await state(c.room, j.token);
+  assert.equal(s0.body.state.you.hero.gold, 870);
+  assert.equal(s0.body.state.you.hero.attack_power, 143);
+  assert.deepEqual(s0.body.state.logNotes, ['🛒 甲（刺客） 购买了「匕首」']);
+  assert.equal(s1.body.state.opponent.hero, null);
+  assert.deepEqual(s1.body.state.logNotes, [], '决斗中对手看不到购买记录');
+  assert.doesNotMatch(JSON.stringify(s1.body.state), /870|143/);
+
+  // 打一回合后，对手状态仍隐藏，但行动、格挡和伤害结果照常可见
+  assert.equal((await post('/api/action', { room: c.room, token: c.token, action: 'attack' })).ok, true);
+  assert.equal((await post('/api/action', { room: c.room, token: j.token, action: 'block' })).ok, true);
+  s0 = await state(c.room, c.token);
+  s1 = await state(c.room, j.token);
+  assert.equal(s0.body.state.round, 2);
+  assert.equal(s0.body.state.opponent.hero, null);
+  assert.equal(s1.body.state.opponent.hero, null);
+  const roundBlock = s0.body.state.log[1];
+  assert.deepEqual(roundBlock.actions, ['attack', 'block']);
+  assert.ok(roundBlock.events.some((ev) => ev.type === 'block' || ev.outcome === 'fullBlock' || ev.outcome === 'counter'));
+  assert.match(JSON.stringify(roundBlock.lines), /格挡/);
+  assert.match(JSON.stringify(roundBlock.lines), /造成 \d+ 点伤害/);
+  assert.ok(roundBlock.lines.some((line) => line.includes('🛒 甲（刺客） 购买了「匕首」')));
+  assert.ok(roundBlock.lines.some((line) => line.includes('完全格挡，实际受到 0 点伤害')));
+  assert.ok(!roundBlock.lines.some((line) => /攻击 .*造成 \d+ 点伤害/.test(line)));
+  assert.ok(!s1.body.state.log[1].lines.some((line) => line.includes('购买了「匕首」')), '对手的决斗战报仍隐藏购买');
+
+  const beforeEnd = await (await fetch(base + '/api/history')).json();
+  assert.equal(beforeEnd.list.filter((m) => m.room === c.room).length, 0, '进行中的决斗不提前写入历史');
+
+  // 自动打完剩余回合
+  let guard = 0;
+  while (guard++ < 50) {
+    s0 = await state(c.room, c.token);
+    if (s0.body.state.phase !== 'playing') break;
+    assert.equal((await post('/api/action', { room: c.room, token: c.token, action: 'attack' })).ok, true);
+    assert.equal((await post('/api/action', { room: c.room, token: j.token, action: 'attack' })).ok, true);
+  }
+
+  s0 = await state(c.room, c.token);
+  s1 = await state(c.room, j.token);
+  assert.equal(s0.body.state.phase, 'finished');
+  assert.equal(s0.body.state.opponent.hero.name, '战士', '结算后才揭示对手阵容');
+  assert.equal(s1.body.state.opponent.hero.name, '刺客');
+  assert.ok(s0.body.state.log.some((block) => block.events && block.events.length > 0), '结算后恢复完整战报');
+  assert.ok(s0.body.state.result.recordId);
+
+  const afterEnd = await (await fetch(base + '/api/history')).json();
+  const duelRecords = afterEnd.list.filter((m) => m.room === c.room);
+  assert.equal(duelRecords.length, 1);
+  assert.equal(duelRecords[0].mode, 'duel');
+  const replay = await (await fetch(`${base}/api/history/${encodeURIComponent(duelRecords[0].id)}`)).json();
+  assert.equal(replay.ok, true);
+  assert.equal(replay.match.mode, 'duel');
+  assert.equal(replay.match.players[0].hero.name, '刺客');
+  assert.ok(replay.match.log.some((block) => block.events && block.events.length > 0), '历史复盘保留完整事件');
+  assert.ok(replay.match.log.some((block) => block.lines.some((line) => line.includes('甲（刺客） 购买了「匕首」'))));
+});
+
+test('决斗模式：祈福与恢复的行动文字、金币奖励和治疗量照常公开', async (t) => {
+  const { base } = await startTestServer(t);
+  const { post, state } = makeClient(base);
+
+  const c = await post('/api/create', { name: '甲', mode: 'duel' });
+  const j = await post('/api/join', { name: '乙', room: c.room });
+  await post('/api/select', { room: c.room, token: c.token, heroIndex: 4, skillIndex: 0 });
+  await post('/api/select', { room: c.room, token: j.token, heroIndex: 5, skillIndex: 5 });
+
+  assert.equal((await post('/api/action', { room: c.room, token: c.token, action: 'pray' })).ok, true);
+  assert.equal((await post('/api/action', { room: c.room, token: j.token, action: 'heal' })).ok, true);
+
+  const s0 = await state(c.room, c.token);
+  const s1 = await state(c.room, j.token);
+  assert.equal(s0.body.state.opponent.hero, null, '祈福结算后对手当前状态仍隐藏');
+  assert.equal(s1.body.state.opponent.hero, null);
+
+  const roundBlock = s0.body.state.log.find((block) => block.round === 1);
+  assert.ok(roundBlock, '应包含第 1 回合战报');
+  assert.deepEqual(roundBlock.actions, ['pray', 'heal']);
+  const text = roundBlock.lines.join('\n');
+  assert.match(text, /你【祈福】｜对手【恢复】/, '本回合双方行动照常列明');
+  assert.match(text, /你 祈福成功：金币 \+100/);
+  assert.match(text, /对手 恢复 \d+ 点生命/);
+  assert.equal(s0.body.state.opponent.heroIdentity.name, '刺客', '英雄身份公开');
+  assert.equal(s0.body.state.opponent.heroIdentity.skill, '沐浴神光', '所选技能公开');
+  assert.equal(roundBlock.events.find((ev) => ev.type === 'skill'), undefined, '本回合双方未使用技能');
+});
+
+test('决斗模式：公开对手所选英雄与技能，使用技能时战报显示技能名', async (t) => {
+  const { base } = await startTestServer(t);
+  const { post, state } = makeClient(base);
+
+  const c = await post('/api/create', { name: '甲', mode: 'duel' });
+  const j = await post('/api/join', { name: '乙', room: c.room });
+  // 甲：法师 + 火球术；乙：圣骑士 + 沐浴神光
+  await post('/api/select', { room: c.room, token: c.token, heroIndex: 2, skillIndex: 0 });
+  await post('/api/select', { room: c.room, token: j.token, heroIndex: 0, skillIndex: 5 });
+  await post('/api/buy', { room: c.room, token: j.token, index: 0 });
+
+  let s0 = await state(c.room, c.token);
+  const s1 = await state(c.room, j.token);
+  assert.equal(s0.body.state.opponent.hero, null, '对手当前生命/攻击/金币仍隐藏');
+  assert.deepEqual(s0.body.state.opponent.heroIdentity, { name: '圣骑士', skill: '沐浴神光' });
+  assert.deepEqual(s1.body.state.opponent.heroIdentity, { name: '法师', skill: '火球术' });
+  assert.match(s0.body.state.log[0].lines[0], /甲（法师 · 火球术） 对阵 乙（圣骑士 · 沐浴神光）/);
+  assert.deepEqual(s0.body.state.logNotes, [], '对手购买仍不公开');
+  assert.deepEqual(s1.body.state.logNotes, ['🛒 乙（圣骑士） 购买了「匕首」']);
+
+  // 第 1 回合：甲放火球术，乙格挡
+  assert.equal((await post('/api/action', { room: c.room, token: c.token, action: 'skill' })).ok, true);
+  assert.equal((await post('/api/action', { room: c.room, token: j.token, action: 'block' })).ok, true);
+  s0 = await state(c.room, c.token);
+  const cRound1 = s0.body.state.log.find((block) => block.round === 1);
+  assert.match(cRound1.lines.join('\n'), /你【技能「火球术」】｜对手【格挡】/, '行动栏标出所放技能');
+  assert.ok(cRound1.lines.some((line) => line.includes('你 使用技能「火球术」，对 对手 造成 160 点伤害')));
+  assert.equal(cRound1.events.find((ev) => ev.type === 'skill').skill, '火球术');
+
+  // 第 2 回合：甲格挡，乙放沐浴神光
+  assert.equal((await post('/api/action', { room: c.room, token: c.token, action: 'block' })).ok, true);
+  assert.equal((await post('/api/action', { room: c.room, token: j.token, action: 'skill' })).ok, true);
+  s0 = await state(c.room, c.token);
+  const cRound2 = s0.body.state.log.find((block) => block.round === 2);
+  assert.match(cRound2.lines.join('\n'), /你【格挡】｜对手【技能「沐浴神光」】/);
+  assert.ok(cRound2.lines.some((line) => line.includes('对手 使用技能「沐浴神光」，回复 220 点生命')));
+  assert.equal(cRound2.events.find((ev) => ev.type === 'skill').skill, '沐浴神光');
+  assert.equal(s0.body.state.opponent.hero, null, '公开技能名不等于公开当前生命/属性');
+});
+
 test('非法请求与错误输入', async (t) => {
   const { base } = await startTestServer(t);
   const { post } = makeClient(base);
@@ -201,9 +367,10 @@ test('非法请求与错误输入', async (t) => {
   const js = await fetch(base + '/app.js');
   assert.equal(js.status, 200);
   const stageJs = await fetch(base + '/stage.js');
-  assert.equal(stageJs.status, 200, '水墨舞台脚本应可访问');
+  assert.equal(stageJs.status, 200, '战斗舞台脚本应可访问');
   assert.match(stageJs.headers.get('content-type'), /javascript/);
-  assert.match(html, /id="stage"/, '战斗页应包含水墨舞台画布');
+  assert.match(html, /id="stage"/, '战斗页应包含战斗舞台画布');
+  assert.match(html, /id="btn-create-duel"/, '大厅应提供决斗模式入口');
   assert.equal((await fetch(base + '/nope')).status, 404);
 });
 

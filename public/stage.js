@@ -37,6 +37,7 @@
       name: '',
       hero: '',
       skill: '',
+      hidden: false,
       hp: 0,
       dead: false,
       dir: isSelf ? -1 : 1, // 对手在左面向右，己方在右面向左
@@ -287,8 +288,14 @@
     if (!info) return;
     if (info.enemy) {
       F.enemy.name = info.enemy.name || '';
-      F.enemy.hero = info.enemy.hero || '';
-      F.enemy.skill = info.enemy.skill || '';
+      F.enemy.hidden = !!info.enemy.hidden;
+      F.enemy.hero = F.enemy.hidden ? '' : (info.enemy.hero || '');
+      F.enemy.skill = F.enemy.hidden ? '' : (info.enemy.skill || '');
+      if (F.enemy.hidden) {
+        F.enemy.hp = 0;
+        F.enemy.dead = false;
+        F.enemy.deadT = 0;
+      }
       if (info.enemy.hp !== undefined) {
         F.enemy.hp = info.enemy.hp;
         F.enemy.dead = info.enemy.hp <= 0;
@@ -630,11 +637,12 @@
       const hp = hitPoint(foe);
       const face = me.dir > 0 ? 0 : Math.PI;
 
-      if (ev.outcome === 'hit') {
+      if (ev.outcome === 'hit' || ev.outcome === 'counter') {
         foe.hurt = 1;
         arc(hp.x, hp.y, 30 * foe.s, face - 0.95, face + 0.95, ev.crit ? '#ffe08a' : '#f4ead8', (ev.crit ? 7 : 5) * foe.s, 0.28, { glow: true, double: true });
         burst(hp.x, hp.y, 9, ['#0c0a08', '#1c1611', '#2a2119'], { speed: [50, 150], r: [2.5, 6], life: [0.3, 0.6], grav: 220 });
         burst(hp.x, hp.y, ev.crit ? 16 : 8, ev.crit ? ['#ffe08a', '#ffd166', '#fff3c4'] : ['#ff8a7a', '#e8d8c0'], { speed: [80, 220], r: [1.5, 3.5], life: [0.2, 0.45], grav: 120, add: true });
+        if (ev.outcome === 'counter') floatOn(me, '格挡反击', '#f0d69a', 17, { serif: true, dy: -8 });
         if (ev.crit) {
           flash = { a: 0.24, color: '255,224,150' };
           shake = Math.max(shake, 11);
@@ -645,7 +653,8 @@
         }
         applyDamage(foe, ev.damage);
         if (foe.hp <= 0) foe.dead = true;
-        damageFloat(foe, ev.damage, ev.crit, 'hit');
+        if (ev.outcome === 'counter') damageFloat(foe, ev.damage, ev.crit, 'reflect', '反击 -');
+        else damageFloat(foe, ev.damage, ev.crit, 'hit');
         await wait(ev.crit ? 430 : 330);
       } else if (ev.outcome === 'fullBlock') {
         foe.shield = 1;
@@ -654,24 +663,17 @@
         burst(hp.x, hp.y, 12, ['#f0d69a', '#fff3c4', '#d8b26a'], { speed: [70, 190], r: [1.5, 3.5], life: [0.2, 0.45], grav: 80, add: true, ang: face, spread: 1.2 });
         floatOn(foe, '完全格挡', '#f0d69a', 17, { serif: true, dy: -8 });
         shake = Math.max(shake, 4);
-        await wait(300);
-        if (!ok()) return;
-
-        // 伤害反弹给攻击者
+        await wait(280);
+      } else if (ev.outcome === 'tie') {
         foe.shield = 1;
-        const hp2 = hitPoint(me);
-        const face2 = -me.dir > 0 ? 0 : Math.PI;
-        arc(hp2.x, hp2.y, 30 * me.s, face2 - 0.9, face2 + 0.9, '#f0d69a', 5 * me.s, 0.28, { glow: true, double: true });
-        burst(hp2.x, hp2.y, 10, ['#f0d69a', '#ffe9b0', '#fff'], { speed: [70, 190], r: [1.5, 3.5], life: [0.2, 0.45], grav: 80, add: true });
-        me.hurt = 1;
-        applyDamage(me, ev.reflect);
-        if (me.hp <= 0) me.dead = true;
-        damageFloat(me, ev.reflect, false, 'reflect', '反弹 -');
-        shake = Math.max(shake, 7);
-        sfx('reflect');
-        await wait(380);
+        sfx('block');
+        arc(hp.x, hp.y, 38 * foe.s, face - 0.95, face + 0.95, '#e5d6aa', 5 * foe.s, 0.34, { glow: true, double: true });
+        burst(hp.x, hp.y, 10, ['#fff3c4', '#d8b26a', '#bcd4e6'], { speed: [55, 145], r: [1.5, 3], life: [0.22, 0.42], grav: 60, add: true, ang: face, spread: 0.9 });
+        floatOn(foe, '势均力敌', '#fff0be', 17, { serif: true, dy: -8 });
+        shake = Math.max(shake, 2);
+        await wait(330);
       } else {
-        // 格挡被击穿：只受超出 225 的部分
+        // 格挡被击穿（或游侠「穿隙」）：只受超出/穿透的部分
         foe.shield = 1;
         sfx('block');
         arc(hp.x, hp.y, 40 * foe.s, face - 1.05, face + 1.05, '#f0d69a', 6 * foe.s, 0.3, { glow: true });
@@ -691,7 +693,14 @@
         burst(hp.x, hp.y, 16, ['#f0d69a', '#fff3c4', '#c9a25e'], { speed: [80, 220], r: [1.5, 4], life: [0.25, 0.55], grav: 200 });
         foe.hurt = 0.9;
         arc(hp.x, hp.y, 32 * foe.s, face - 0.85, face + 0.85, '#f4ead8', 5 * foe.s, 0.26, { glow: true });
-        floatOn(foe, '格挡 ' + ev.block, '#bcd4e6', 16, { dy: 16, rise: 22, serif: true });
+        if (ev.outcome === 'graze') {
+          if (ev.tie) floatOn(foe, '势均力敌', '#fff0be', 16, { dy: -28, serif: true });
+          floatOn(foe, '穿隙', '#9be7bf', 17, { dy: -8, serif: true });
+          if (ev.grazeGrowth?.attackGain > 0) {
+            floatOn(me, `攻击 +${ev.grazeGrowth.attackGain}`, '#ffd79a', 15, { dy: -28, serif: true });
+          }
+        }
+        else floatOn(foe, '格挡 ' + ev.block, '#bcd4e6', 16, { dy: 16, rise: 22, serif: true });
         const eff = ev.effective || 0;
         applyDamage(foe, eff);
         if (foe.hp <= 0) foe.dead = true;
@@ -852,7 +861,7 @@
 
       if (ev.skill === '沐浴神光') {
         sfx('heal');
-        const heal = ev.heal || 250;
+        const heal = ev.heal ?? 200;
         pillars.push({ x: me.x, w: 70 * me.s, top: 0, bottom: me.y, color: '255,226,156', t: 0, life: 0.8 });
         ring(me.x, me.y, 12 * me.s, 64 * me.s, 'rgba(240,214,154,0.85)', 4, 0.55);
         ring(me.x, me.y, 6 * me.s, 40 * me.s, 'rgba(255,240,200,0.7)', 3, 0.45);
@@ -879,7 +888,11 @@
         burst(me.x, me.y - 12 * me.s, 16, ['#f0d69a', '#ffe9b0', '#fff3c4'], { speed: [20, 60], r: [1.5, 3.5], life: [0.45, 0.95], grav: -100, add: true, drag: 0.95, ang: -Math.PI / 2, spread: Math.PI });
         await wait(170);
         if (!ok()) return;
-        floatOn(me, '+' + (ev.attack || 20) + ' 攻', '#f0d69a', 20, { dy: -6, rise: 28, serif: true });
+        if (ev.bonus === 'health') {
+          floatOn(me, '+' + (ev.health ?? 150) + ' 命', '#a8f0cd', 20, { dy: -6, rise: 28, serif: true });
+        } else {
+          floatOn(me, '+' + (ev.attack ?? 10) + ' 攻', '#f0d69a', 20, { dy: -6, rise: 28, serif: true });
+        }
         floatOn(me, '+' + (ev.gold || 100) + ' 金', '#ffe08a', 19, { dy: 12, rise: 28, delay: 0.08, serif: true });
         await wait(320);
       } else {
@@ -898,8 +911,9 @@
         me.cast = 1;
         ring(me.x, me.y, 10 * me.s, 56 * me.s, 'rgba(127,208,168,0.8)', 3.5, 0.5);
         burst(me.x, me.y - 14 * me.s, 16, ['#9be7bf', '#7fd0a8', '#d8f6e8'], { speed: [20, 65], r: [1.5, 3.5], life: [0.45, 0.95], grav: -100, add: true, drag: 0.95, ang: -Math.PI / 2, spread: Math.PI });
-        applyHeal(me, ev.value || 250);
-        floatOn(me, '+' + (ev.value || 250), '#a8f0cd', 25, { rise: 38 });
+        const healed = ev.value ?? 250;
+        applyHeal(me, healed);
+        floatOn(me, '+' + healed, '#a8f0cd', 25, { rise: 38 });
         await wait(420);
       } else {
         sfx('fail');
@@ -1079,6 +1093,30 @@
     c.beginPath();
     c.ellipse(0, 0, 48 * s, 6 * s, 0, 0, TAU);
     c.fill();
+    if (f.hidden || !f.hero) {
+      const bob = reduced.matches ? 0 : Math.sin(time * 2.2) * 2 * s;
+      c.save();
+      c.translate(0, bob);
+      c.fillStyle = 'rgba(18, 17, 43, 0.96)';
+      c.strokeStyle = 'rgba(216, 178, 106, 0.38)';
+      c.lineWidth = Math.max(1.5, 2.5 * s);
+      c.beginPath();
+      c.moveTo(-42 * s, 0);
+      c.quadraticCurveTo(-52 * s, -62 * s, -27 * s, -112 * s);
+      c.quadraticCurveTo(0, -158 * s, 27 * s, -112 * s);
+      c.quadraticCurveTo(52 * s, -62 * s, 42 * s, 0);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.fillStyle = 'rgba(240, 214, 154, 0.72)';
+      c.font = '900 ' + Math.round(46 * s) + 'px ' + SERIF;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('?', 0, -64 * s);
+      c.restore();
+      c.restore();
+      return;
+    }
     if (f.deadT > 0) {
       c.rotate(-d * f.deadT * 1.36);
       c.globalAlpha = 1 - f.deadT * 0.4;

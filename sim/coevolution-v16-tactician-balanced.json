@@ -1,0 +1,19 @@
+{
+  "name": "coevolution-v16-tactician-balanced",
+  "participants": [
+    {
+      "name": "tactician",
+      "checkpoint": "runs/coevolution-v15-tactician-balanced/policies/tactician/ckpt_0160.pt",
+      "hidden_sizes": [256, 256],
+      "lr": 0.00003,
+      "temperature": 1.0
+    },
+    {
+      "name": "research",
+      "checkpoint": "runs/coevolution-v12-mixed-refine/policies/research/ckpt_0110.pt",
+      "lr": 0.00003,
+      "temperature": 1.0,
+      "learn": false
+    }
+  ]
+}

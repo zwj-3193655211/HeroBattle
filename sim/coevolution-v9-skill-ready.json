@@ -1,0 +1,35 @@
+{
+  "name": "coevolution-v9-skill-ready",
+  "participants": [
+    {
+      "name": "tactician",
+      "checkpoint": "runs/coevolution-v7/policies/tactician/ckpt_0120.pt",
+      "hidden_sizes": [
+        256,
+        256
+      ],
+      "lr": 0.00008,
+      "temperature": 1.0,
+      "human_action_coef": 0.01,
+      "human_buy_coef": 0.02
+    },
+    {
+      "name": "research",
+      "checkpoint": "runs/coevolution-v6-control/policies/research/ckpt_0080.pt",
+      "lr": 0.00003,
+      "temperature": 1.0
+    },
+    {
+      "name": "counter",
+      "checkpoint": "runs/coevolution-v6-control/policies/counter/ckpt_0080.pt",
+      "lr": 0.00003,
+      "temperature": 1.0
+    },
+    {
+      "name": "hard",
+      "checkpoint": "runs/coevolution-v6-control/policies/hard/ckpt_0080.pt",
+      "lr": 0.00003,
+      "temperature": 1.0
+    }
+  ]
+}

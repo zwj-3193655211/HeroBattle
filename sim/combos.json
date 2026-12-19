@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "name": "full-42-adaptive",
+  "explore_rate": 0.1,
+  "notes": "7 个英雄 × 6 个技能共 42 种组合，初版权重相等，不再限制单个英雄的适配技能数量。训练时可按组合的平滑胜率调整各英雄内部的技能权重，并保留概率下限。",
+  "heroes": [
+    {
+      "hero": "圣骑士",
+      "skills": [
+        { "skill": "火球术", "weight": 1 },
+        { "skill": "雷霆击", "weight": 1 },
+        { "skill": "毁灭斩", "weight": 1 },
+        { "skill": "冰爆", "weight": 1 },
+        { "skill": "旋风斩", "weight": 1 },
+        { "skill": "沐浴神光", "weight": 1 }
+      ]
+    },
+    {
+      "hero": "游侠",
+      "skills": [
+        { "skill": "火球术", "weight": 1 },
+        { "skill": "雷霆击", "weight": 1 },
+        { "skill": "毁灭斩", "weight": 1 },
+        { "skill": "冰爆", "weight": 1 },
+        { "skill": "旋风斩", "weight": 1 },
+        { "skill": "沐浴神光", "weight": 1 }
+      ]
+    },
+    {
+      "hero": "法师",
+      "skills": [
+        { "skill": "火球术", "weight": 1 },
+        { "skill": "雷霆击", "weight": 1 },
+        { "skill": "毁灭斩", "weight": 1 },
+        { "skill": "冰爆", "weight": 1 },
+        { "skill": "旋风斩", "weight": 1 },
+        { "skill": "沐浴神光", "weight": 1 }
+      ]
+    },
+    {
+      "hero": "狂战士",
+      "skills": [
+        { "skill": "火球术", "weight": 1 },
+        { "skill": "雷霆击", "weight": 1 },
+        { "skill": "毁灭斩", "weight": 1 },
+        { "skill": "冰爆", "weight": 1 },
+        { "skill": "旋风斩", "weight": 1 },
+        { "skill": "沐浴神光", "weight": 1 }
+      ]
+    },
+    {
+      "hero": "牧师",
+      "skills": [
+        { "skill": "火球术", "weight": 1 },
+        { "skill": "雷霆击", "weight": 1 },
+        { "skill": "毁灭斩", "weight": 1 },
+        { "skill": "冰爆", "weight": 1 },
+        { "skill": "旋风斩", "weight": 1 },
+        { "skill": "沐浴神光", "weight": 1 }
+      ]
+    },
+    {
+      "hero": "刺客",
+      "skills": [
+        { "skill": "火球术", "weight": 1 },
+        { "skill": "雷霆击", "weight": 1 },
+        { "skill": "毁灭斩", "weight": 1 },
+        { "skill": "冰爆", "weight": 1 },
+        { "skill": "旋风斩", "weight": 1 },
+        { "skill": "沐浴神光", "weight": 1 }
+      ]
+    },
+    {
+      "hero": "战士",
+      "skills": [
+        { "skill": "火球术", "weight": 1 },
+        { "skill": "雷霆击", "weight": 1 },
+        { "skill": "毁灭斩", "weight": 1 },
+        { "skill": "冰爆", "weight": 1 },
+        { "skill": "旋风斩", "weight": 1 },
+        { "skill": "沐浴神光", "weight": 1 }
+      ]
+    }
+  ]
+}

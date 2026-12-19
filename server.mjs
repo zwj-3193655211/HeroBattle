@@ -15,12 +15,31 @@ import {
   SKILL_LIST,
   EQUIPMENT_POOL,
   RULES_TEXT,
+  TRAIT_PARAMS,
   ACTIONS,
   createFighter,
   resolveRoundDetailed,
   judgeRound,
 } from './game.mjs';
-import { appendMatch, listMatches, getMatch, newMatchId } from './store.mjs';
+import { appendMatch, appendHumanTraining, listMatches, getMatch, newMatchId } from './store.mjs';
+import {
+  AI_DIFFICULTIES,
+  AI_DIFFICULTY_ORDER,
+  UNIFIED_AI_NAME,
+  RULE_AI_LOADOUT,
+  chooseUnifiedAiDifficulty,
+  chooseAiLoadout,
+  chooseAiMove,
+  createRuleAiState,
+  isRuleAiPolicyId,
+  loadAiPolicy,
+  updateRuleAiState,
+} from './ai.mjs';
+import { FEATURE_NAMES, buildFeatures } from './sim/hb-env.mjs';
+import {
+  DEFAULT_SELFPLAY_INTERVAL_MS,
+  createSelfPlayWorker,
+} from './selfplay.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const ROOT_DIR = path.dirname(__filename);
@@ -226,13 +245,356 @@ function otherIndex(idx) {
 /**
  * 创建游戏服务实例（房间状态封装在闭包内，方便测试与多实例）。
  */
-export function createHeroServer() {
+export function createHeroServer(options = {}) {
   /** @type {Map<string, any>} */
   const rooms = new Map();
+  const selfplayWorker = options.selfplay || null;
+
+  for (const difficulty of AI_DIFFICULTY_ORDER) {
+    try {
+      loadAiPolicy(difficulty);
+    } catch (e) {
+      console.warn(`[AI] 无法加载 ${difficulty} 权重：${e.message}`);
+    }
+  }
+
+  function formatLocalTime(now = new Date()) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return (
+      `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
+      `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+    );
+  }
+
+  function actionMaskFor(fighter) {
+    return ACTIONS.map((action) => (action === 'skill' && fighter.coolDown > 0 ? 0 : 1));
+  }
+
+  function buyChoiceMaskFor(fighter) {
+    return [1, ...EQUIPMENT_POOL.map((item) => (fighter.gold >= item.price ? 1 : 0))];
+  }
+
+  function trainingFighterSnapshot(slot, equipment = null) {
+    const h = slot.hero;
+    const traitView = h.traitView();
+    const crit = h.getCritProfile();
+    return {
+      name: slot.name,
+      hero: h.name,
+      trait: h.trait,
+      traitName: traitView?.name || null,
+      traitNote: traitView?.note || '',
+      traitStacks: traitView?.stacks ?? 0,
+      guardBlessed: Boolean(traitView?.blessed),
+      health: Math.max(0, h.health),
+      initialHealth: h.initialHealth,
+      healthLost: h.healthLost,
+      attackPower: h.getAttack(),
+      rawAttackPower: h.attackPower,
+      gold: h.gold,
+      coolDown: h.coolDown,
+      skillUses: h.num,
+      skill: h.skill.name,
+      skillDamage: h.skill.damage || 0,
+      skillHeal: h.skill.heal || 0,
+      blockValue: h.getBlockValue(),
+      critChance: crit.chance,
+      critMult: crit.mult,
+      equipment: equipment ? [...equipment] : new Array(EQUIPMENT_POOL.length).fill(0),
+      actionMask: actionMaskFor(h),
+      buyMask: buyChoiceMaskFor(h),
+    };
+  }
+
+  function isHumanTrainingRoom(room) {
+    return room.mode === 'ai';
+  }
+
+  function trainingPolicyMeta(difficulty) {
+    try {
+      const policy = loadAiPolicy(difficulty);
+      const inference = policy.inference || {};
+      return {
+        id: policy.id,
+        label: policy.label,
+        description: policy.description,
+        format: policy.format,
+        temperature: Number.isFinite(inference.temperature) ? inference.temperature : null,
+        randomActionRate: Number.isFinite(inference.random_action_rate) ? inference.random_action_rate : null,
+        randomBuyRate: Number.isFinite(inference.random_buy_rate) ? inference.random_buy_rate : null,
+        checkpoint: policy.source?.checkpoint || null,
+        update: Number.isFinite(policy.source?.update) ? policy.source.update : null,
+      };
+    } catch {
+      return {
+        id: null,
+        label: AI_DIFFICULTIES[difficulty]?.label || difficulty,
+        description: '',
+        format: null,
+        temperature: null,
+        randomActionRate: null,
+        randomBuyRate: null,
+        checkpoint: null,
+        update: null,
+      };
+    }
+  }
+
+  /** 历史记录只保存可展示的型号信息，不暴露 checkpoint 路径等内部字段。 */
+  function historyAiModelMeta(difficulty) {
+    if (!difficulty) return null;
+    const policy = trainingPolicyMeta(difficulty);
+    return {
+      id: policy.id || difficulty,
+      label: policy.label || AI_DIFFICULTIES[difficulty]?.label || difficulty,
+      update: policy.update,
+      temperature: policy.temperature,
+    };
+  }
+
+  function createTrainingState(room) {
+    return {
+      schema: 'herobattle-human-v1',
+      id: room.battleId,
+      startedAt: Date.now(),
+      startedTime: formatLocalTime(),
+      policy: trainingPolicyMeta(room.difficulty),
+      rules: {
+        actions: [...ACTIONS],
+        items: EQUIPMENT_POOL.map((item) => ({ ...item })),
+        skills: SKILL_LIST.map((skill) => ({ ...skill })),
+        traits: Object.fromEntries(Object.entries(TRAIT_PARAMS).map(([id, params]) => [id, { ...params }])),
+        featureNames: [...FEATURE_NAMES],
+      },
+      equipment: [
+        new Array(EQUIPMENT_POOL.length).fill(0),
+        new Array(EQUIPMENT_POOL.length).fill(0),
+      ],
+      rounds: [],
+      decisions: [],
+      currentRound: null,
+    };
+  }
+
+  function beginTrainingRound(room, roundNo) {
+    if (!room.training) return;
+    const currentRound = {
+      round: roundNo,
+      start: [
+        trainingFighterSnapshot(room.players[0], room.training.equipment[0]),
+        trainingFighterSnapshot(room.players[1], room.training.equipment[1]),
+      ],
+      human: { buys: [], action: null },
+      ai: null,
+      events: [],
+      end: null,
+      terminal: null,
+    };
+    room.training.currentRound = currentRound;
+    room.training.rounds.push(currentRound);
+  }
+
+  function trainingDecisionState(room, slot) {
+    const opp = room.players[otherIndex(slot.id)];
+    return {
+      self: trainingFighterSnapshot(slot, room.training.equipment[slot.id]),
+      opp: trainingFighterSnapshot(opp, room.training.equipment[opp.id]),
+    };
+  }
+
+  function sampleHumanBuy(room, slot, index) {
+    if (!room.training) return null;
+    if (!Number.isInteger(index) || index < 0 || index >= EQUIPMENT_POOL.length) return null;
+    const opp = room.players[otherIndex(slot.id)];
+    return {
+      kind: 'human-buy',
+      round: room.round,
+      seat: slot.id,
+      features: buildFeatures(slot.hero, opp.hero, room.round),
+      actionMask: actionMaskFor(slot.hero),
+      buyMask: buyChoiceMaskFor(slot.hero),
+      state: trainingDecisionState(room, slot),
+      chosen: {
+        buyChoice: index + 1,
+        buyIndex: index,
+        item: EQUIPMENT_POOL[index].name,
+      },
+    };
+  }
+
+  function commitHumanBuy(room, slot, sample) {
+    if (!room.training || !sample) return;
+    const { buyChoice, buyIndex, item } = sample.chosen;
+    room.training.equipment[slot.id][buyIndex] += 1;
+    room.training.decisions.push(sample);
+    if (room.training.currentRound) {
+      room.training.currentRound.human.buys.push({
+        round: room.round,
+        buyChoice,
+        buyIndex,
+        item,
+      });
+    }
+  }
+
+  function sampleHumanAction(room, slot, action) {
+    if (!room.training) return null;
+    const opp = room.players[otherIndex(slot.id)];
+    const purchasesThisRound = room.training.currentRound
+      ? room.training.currentRound.human.buys.map((entry) => entry.buyIndex)
+      : [];
+    return {
+      kind: 'human-action',
+      round: room.round,
+      seat: slot.id,
+      features: buildFeatures(slot.hero, opp.hero, room.round),
+      actionMask: actionMaskFor(slot.hero),
+      buyMask: buyChoiceMaskFor(slot.hero),
+      state: trainingDecisionState(room, slot),
+      chosen: {
+        action,
+        actionIndex: ACTIONS.indexOf(action),
+        purchasesThisRound,
+        noPurchaseThisRound: purchasesThisRound.length === 0,
+      },
+    };
+  }
+
+  function commitHumanAction(room, sample) {
+    if (!room.training || !sample) return;
+    room.training.decisions.push(sample);
+    if (room.training.currentRound) {
+      room.training.currentRound.human.action = { ...sample.chosen };
+    }
+  }
+
+  function sampleAiDecision(room, ai, choice) {
+    if (!room.training) return null;
+    const human = room.players[0];
+    const features = Array.isArray(choice.features)
+      ? [...choice.features]
+      : buildFeatures(ai.hero, human.hero, room.round);
+    const actionMask = Array.isArray(choice.actionMask)
+      ? [...choice.actionMask]
+      : actionMaskFor(ai.hero);
+    const buyMask = Array.isArray(choice.buyMask)
+      ? [...choice.buyMask]
+      : buyChoiceMaskFor(ai.hero);
+    const buyIndices = Array.isArray(choice.buyIndices)
+      ? [...choice.buyIndices]
+      : choice.buyIndex >= 0 ? [choice.buyIndex] : [];
+    return {
+      kind: 'ai',
+      round: room.round,
+      seat: ai.id,
+      features,
+      actionMask,
+      buyMask,
+      state: trainingDecisionState(room, ai),
+      chosen: {
+        action: choice.action,
+        actionIndex: choice.actionIndex,
+        buyChoice: choice.buyChoice,
+        buyIndex: choice.buyIndex,
+        item: choice.buyIndex >= 0 ? EQUIPMENT_POOL[choice.buyIndex].name : null,
+        buyIndices,
+        items: buyIndices.map((index) => EQUIPMENT_POOL[index].name),
+      },
+      policyId: choice.policyId,
+      fallback: !!choice.fallback,
+      temperature: choice.temperature ?? null,
+      randomActionRate: choice.randomActionRate ?? null,
+      randomBuyRate: choice.randomBuyRate ?? null,
+      actionProbabilities: choice.actionProbabilities || null,
+      buyProbabilities: choice.buyProbabilities || null,
+    };
+  }
+
+  function commitAiDecision(room, ai, sample, boughtIndices = []) {
+    if (!room.training || !sample) return;
+    const purchased = Array.isArray(boughtIndices) ? boughtIndices : [];
+    for (const index of purchased) room.training.equipment[ai.id][index] += 1;
+    const bought = purchased.length > 0;
+    room.training.decisions.push(sample);
+    if (room.training.currentRound) {
+      room.training.currentRound.ai = {
+        ...sample.chosen,
+        bought,
+        boughtIndices: [...purchased],
+        policyId: sample.policyId,
+        fallback: sample.fallback,
+        temperature: sample.temperature,
+      };
+    }
+  }
+
+  function finishTrainingRound(room, actions, events, verdict) {
+    if (!room.training?.currentRound) return;
+    const currentRound = room.training.currentRound;
+    currentRound.actions = [...actions];
+    currentRound.events = events;
+    currentRound.end = [
+      trainingFighterSnapshot(room.players[0], room.training.equipment[0]),
+      trainingFighterSnapshot(room.players[1], room.training.equipment[1]),
+    ];
+    currentRound.terminal = verdict
+      ? { type: verdict.type, winner: verdict.winner, reason: verdict.reason }
+      : null;
+  }
+
+  function buildHumanTrainingRecord(room, matchRecord) {
+    const training = room.training;
+    const result = room.result;
+    const outcomeFor = (seat) => {
+      if (result.type !== 'win') return result.type;
+      return result.winnerId === seat ? 'win' : 'lose';
+    };
+    const players = room.players.map((slot) => {
+      const fighter = slot.hero;
+      const traitView = fighter.traitView();
+      return {
+        seat: slot.id,
+        role: slot.isAI ? 'ai' : 'human',
+        name: slot.name,
+        heroIndex: HERO_POOL.findIndex((hero) => hero.name === fighter.name),
+        hero: fighter.name,
+        trait: fighter.trait,
+        traitName: traitView?.name || null,
+        skillIndex: SKILL_LIST.findIndex((skill) => skill.name === fighter.skill.name),
+        skill: fighter.skill.name,
+        outcome: outcomeFor(slot.id),
+        final: trainingFighterSnapshot(slot, training.equipment[slot.id]),
+      };
+    });
+    return {
+      schema: training.schema,
+      id: training.id,
+      ts: Date.now(),
+      time: formatLocalTime(),
+      startedAt: training.startedAt,
+      startedTime: training.startedTime,
+      matchId: matchRecord?.id || null,
+      room: room.code,
+      mode: room.mode,
+      difficulty: room.difficulty,
+      policy: training.policy,
+      rules: training.rules,
+      players,
+      result: {
+        type: result.type,
+        winnerSeat: result.winnerId,
+        winnerName: result.winnerName,
+        reason: result.reason,
+        rounds: matchRecord?.rounds ?? room.round,
+      },
+      rounds: training.rounds,
+      decisions: training.decisions,
+    };
+  }
 
   // ---------- 房间基础操作 ----------
 
-  function newSlot(idx, name) {
+  function newSlot(idx, name, opts = {}) {
     return {
       id: idx,
       token: crypto.randomUUID(),
@@ -241,10 +603,14 @@ export function createHeroServer() {
       selected: false,
       submittedAction: null,
       clients: new Set(), // SSE 响应对象
+      isAI: false,
+      difficulty: null,
+      aiState: null,
+      ...opts,
     };
   }
 
-  function newRoom(code) {
+  function newRoom(code, opts = {}) {
     return {
       code,
       createdAt: Date.now(),
@@ -255,6 +621,12 @@ export function createHeroServer() {
       result: null, // { type, winnerId, winnerName, reason }
       rematchVotes: new Set(),
       players: [null, null],
+      mode: opts.mode || 'pvp', // pvp | duel | ai
+      // 决斗隐藏规则：PvP 决斗为 mode='duel'；人机决斗为 mode='ai' + duel=true（AI 内部仍读取完整信息）
+      duel: opts.duel === true || (opts.mode || 'pvp') === 'duel',
+      difficulty: opts.difficulty || null,
+      battleId: null,
+      training: null,
     };
   }
 
@@ -272,13 +644,13 @@ export function createHeroServer() {
     }
   }
 
-  function createRoom(name) {
+  function createRoom(name, opts = {}) {
     sweepRooms();
     let code;
     do {
       code = String(Math.floor(1000 + Math.random() * 9000));
     } while (rooms.has(code));
-    const room = newRoom(code);
+    const room = newRoom(code, opts);
     room.players[0] = newSlot(0, name);
     rooms.set(code, room);
     return room;
@@ -298,13 +670,17 @@ export function createHeroServer() {
     slot.hero = null;
     slot.selected = false;
     slot.submittedAction = null;
+    slot.aiState = slot.isAI ? createRuleAiState() : null;
   }
 
   function startSelecting(room) {
     room.phase = 'selecting';
     room.round = 1;
     room.log = [];
+    room.roundLogNotes = [];
     room.result = null;
+    room.battleId = null;
+    room.training = null;
     room.rematchVotes.clear();
     for (const p of room.players) if (p) resetSlot(p);
   }
@@ -313,9 +689,21 @@ export function createHeroServer() {
     room.phase = 'waiting';
     room.round = 1;
     room.log = [];
+    room.roundLogNotes = [];
     room.result = null;
+    room.battleId = null;
+    room.training = null;
     room.rematchVotes.clear();
     for (const p of room.players) if (p) resetSlot(p);
+  }
+
+  function battleLogActor(slot) {
+    if (!slot) return '—';
+    return slot.hero?.name ? `${slot.name}（${slot.hero.name}）` : slot.name;
+  }
+
+  function purchaseLogLine(slot, itemName) {
+    return `🛒 ${battleLogActor(slot)} 购买了「${itemName}」`;
   }
 
   function startBattle(room) {
@@ -324,6 +712,9 @@ export function createHeroServer() {
     room.round = 1;
     room.result = null;
     room.rematchVotes.clear();
+    room.battleId = newMatchId();
+    room.training = null;
+    room.roundLogNotes = [];
     room.log = [
       {
         round: 0,
@@ -332,21 +723,47 @@ export function createHeroServer() {
         ],
       },
     ];
+    if (isHumanTrainingRoom(room)) {
+      room.training = createTrainingState(room);
+      beginTrainingRound(room, room.round);
+    }
   }
 
-  function resolveRoomRound(room) {
+  function resolveRoomRound(room, preLines = []) {
     const [p0, p1] = room.players;
     const roundNo = room.round;
     const actions = [p0.submittedAction, p1.submittedAction];
     p0.hero.currentAction = actions[0];
     p1.hero.currentAction = actions[1];
 
-    const { lines, events } = resolveRoundDetailed(p0.hero, p1.hero);
-    room.log.push({ round: roundNo, lines, actions, events });
+    const roundNotes = room.roundLogNotes || [];
+    room.roundLogNotes = [];
+    const { lines, events } = resolveRoundDetailed(
+      p0.hero,
+      p1.hero,
+      Math.random,
+      [battleLogActor(p0), battleLogActor(p1)],
+    );
+    if (room.mode === 'ai' && isRuleAiPolicyId(room.difficulty)) {
+      const ai = room.players.find((player) => player?.isAI);
+      if (ai) {
+        ai.aiState ||= createRuleAiState();
+        updateRuleAiState(ai.aiState, events, ai.id);
+      }
+    }
+    room.log.push({
+      round: roundNo,
+      lines: [...roundNotes.map((note) => note.line), ...preLines, ...lines],
+      actions,
+      events,
+      notes: roundNotes,
+      logVersion: 3,
+    });
     p0.submittedAction = null;
     p1.submittedAction = null;
 
     const verdict = judgeRound(p0.hero, p1.hero, roundNo);
+    finishTrainingRound(room, actions, events, verdict);
     if (verdict) {
       const winnerId = verdict.winner === 'a' ? p0.id : verdict.winner === 'b' ? p1.id : null;
       const winnerName = verdict.winner === 'a' ? p0.name : verdict.winner === 'b' ? p1.name : null;
@@ -361,25 +778,81 @@ export function createHeroServer() {
       room.log.push({ round: 0, lines: [`🏁 ${verdict.reason}`], events: [] });
 
       // 存档本局，供之后查看战绩与复盘
+      let savedRecord = null;
       try {
         const record = buildRecord(room);
         appendMatch(record);
         room.result.recordId = record.id;
+        savedRecord = record;
       } catch (e) {
         console.error('存档失败：', e.message);
       }
+      if (room.training) {
+        try {
+          appendHumanTraining(buildHumanTrainingRecord(room, savedRecord));
+        } catch (e) {
+          console.error('真人决策记录保存失败：', e.message);
+        }
+        room.training = null;
+      }
     } else {
       room.round = roundNo + 1;
+      beginTrainingRound(room, room.round);
     }
+  }
+
+  /** 人机房间：AI 在玩家确认阵容后选择英雄与技能（专精模型固定其英雄，技能仍随机） */
+  function selectAiFighter(room) {
+    const ai = room.players.find((p) => p && p.isAI);
+    if (!ai || ai.selected) return;
+    const useRuleLoadout = isRuleAiPolicyId(room.difficulty);
+    const loadout = chooseAiLoadout(room.difficulty);
+    if (useRuleLoadout) ai.aiState ||= createRuleAiState();
+    ai.hero = createFighter(loadout.heroIndex, loadout.skillIndex);
+    ai.selected = true;
+  }
+
+  /** 人机房间：AI 选择本回合行动，并在结算前最多购买一件装备 */
+  function prepareAiMove(room) {
+    const human = room.players[0];
+    const ai = room.players[1];
+    if (!ai || !ai.isAI || !ai.hero || !human || !human.hero) {
+      throw new ApiError('人机对战状态异常', 500);
+    }
+    const choice = chooseAiMove({
+      difficulty: room.difficulty,
+      self: ai.hero,
+      opp: human.hero,
+      round: room.round,
+      state: ai.aiState,
+    });
+    const trainingSample = sampleAiDecision(room, ai, choice);
+    const notes = [];
+    const buyIndices = Array.isArray(choice.buyIndices)
+      ? choice.buyIndices
+      : choice.buyIndex >= 0 ? [choice.buyIndex] : [];
+    const boughtIndices = [];
+    for (const index of buyIndices) {
+      const bought = ai.hero.buy(index);
+      if (bought.ok) {
+        boughtIndices.push(index);
+        notes.push(purchaseLogLine(ai, bought.item.name));
+      }
+    }
+    commitAiDecision(room, ai, trainingSample, boughtIndices);
+    ai.submittedAction = choice.action;
+    return notes;
+  }
+
+  function resolveAiRound(room) {
+    const notes = prepareAiMove(room);
+    resolveRoomRound(room, notes);
   }
 
   /** 把一局对局整理成可存档、可复盘的记录 */
   function buildRecord(room) {
     const now = new Date();
-    const pad = (n) => String(n).padStart(2, '0');
-    const time =
-      `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
-      `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    const time = formatLocalTime(now);
     const mk = (slot) => ({
       id: slot.id,
       name: slot.name,
@@ -392,7 +865,7 @@ export function createHeroServer() {
           : room.result.type,
     });
     return {
-      id: newMatchId(),
+      id: room.battleId || newMatchId(),
       ts: now.getTime(),
       time,
       room: room.code,
@@ -404,8 +877,125 @@ export function createHeroServer() {
         reason: room.result.reason,
       },
       players: room.players.map(mk),
+      mode: room.mode,
+      duel: !!room.duel,
+      // 对局进行中不公开型号；结束后的历史记录通过 aiModel 记录本局真实对手。
+      aiModel: room.mode === 'ai' ? historyAiModelMeta(room.difficulty) : null,
+      difficulty: room.mode === 'ai' ? 'unified' : null,
       log: room.log,
     };
+  }
+
+  const DUEL_ACTION_LABEL = {
+    attack: '普攻',
+    skill: '技能',
+    pray: '祈福',
+    heal: '恢复',
+    block: '格挡',
+  };
+
+  /**
+   * 决斗模式进行中：公开双方英雄、技能以及每回合行动、伤害、治疗与格挡结果；
+   * 只隐藏对手当前生命/攻击/金币/血条与购买记录。
+   * 回合战报按「你 / 对手」署名重建，避免同英雄对局时战报无法区分双方。
+   */
+  function duelPublicLog(room, viewerSlotId) {
+    const who = (idx) => {
+      const p = room.players[idx];
+      return p && p.id === viewerSlotId ? '你' : '对手';
+    };
+    const critNote = (ev) => (ev.crit ? '（暴击）' : '');
+    const grazeGrowthNote = (ev) => {
+      const growth = ev.grazeGrowth;
+      if (!growth) return '';
+      if (growth.increased) {
+        const attack = growth.attackGain > 0 ? `，攻击力 +${growth.attackGain}` : '';
+        return `；「穿隙」叠至 ${growth.afterStacks}/${growth.maxStacks} 层${attack}，后续穿透率 ${growth.beforePct}% → ${growth.afterPct}%`;
+      }
+      return `；「穿隙」已达 ${growth.maxStacks} 层上限（穿透率维持 ${growth.afterPct}%，攻击力不再增加）`;
+    };
+    return room.log.map((block) => {
+      if (block.round <= 0) {
+        return {
+          round: 0,
+          lines: Array.isArray(block.lines) && block.lines.length
+            ? block.lines
+            : ['⚔️ 决斗开始：双方英雄与技能公开；当前生命、攻击、金币与血条在结算前保持隐藏，每回合行动与伤害/治疗结果照常公开。'],
+          events: [],
+        };
+      }
+      const lines = [];
+      for (const note of block.notes || []) {
+        if (note.actor === viewerSlotId) lines.push(note.line);
+      }
+      if (Array.isArray(block.actions)) {
+        const actionLabel = (idx) => {
+          const act = block.actions[idx];
+          const label = DUEL_ACTION_LABEL[act] || '—';
+          const player = room.players[idx];
+          const skill = player && player.hero && player.hero.skill && player.hero.skill.name;
+          return act === 'skill' && skill ? `${label}「${skill}」` : label;
+        };
+        lines.push(`📋 本回合行动：你【${actionLabel(viewerSlotId)}】｜对手【${actionLabel(1 - viewerSlotId)}】`);
+      }
+      for (const ev of block.events || []) {
+        const me = who(ev.actor);
+        const opp = ev.target !== undefined ? who(ev.target) : '';
+        if (ev.type === 'attack') {
+          if (ev.outcome === 'counter') {
+            lines.push(`⚔️ ${me} 格挡反击，对 ${opp} 造成 ${ev.damage} 点伤害${critNote(ev)}`);
+          } else if (ev.outcome === 'hit') {
+            lines.push(`🗡️ ${me} 攻击 ${opp}，造成 ${ev.damage} 点伤害${critNote(ev)}`);
+          } else {
+            lines.push(`🗡️ ${me} 攻击 ${opp}，攻击威力 ${ev.damage} 点${critNote(ev)}`);
+            if (ev.outcome === 'tie') {
+              lines.push('⚖️ 势均力敌：实际受到 0 点伤害，也没有格挡反击');
+            } else if (ev.outcome === 'fullBlock') {
+              lines.push(`🛡️ ${opp} 完全格挡，实际受到 0 点伤害`);
+            } else if (ev.outcome === 'pierce') {
+              lines.push(`🛡️ ${opp} 格挡了 ${ev.block} 点伤害，实际受到 ${ev.effective} 点伤害`);
+            } else if (ev.outcome === 'graze') {
+              if (ev.tie) {
+                lines.push(`⚖️ 势均力敌：不触发格挡反击；但「穿隙」以 ${ev.penetrationPct}% 穿透 ${ev.penetrated} 点，最终对 ${opp} 造成 ${ev.effective} 点伤害${grazeGrowthNote(ev)}`);
+              } else if (ev.fullBlock) {
+                lines.push(`🛡️ ${opp} 的格挡值为 ${ev.block}，挡下 ${ev.blocked} 点；${me} 的「穿隙」以 ${ev.penetrationPct}% 穿透 ${ev.penetrated} 点，最终对 ${opp} 造成 ${ev.effective} 点伤害${grazeGrowthNote(ev)}`);
+              } else {
+                lines.push(`🛡️ ${opp} 的格挡值为 ${ev.block}，挡下 ${ev.blocked} 点；${me} 的「穿隙」以 ${ev.penetrationPct}% 穿透 ${ev.penetrated} 点，加上溢出 ${ev.overflow} 点，最终对 ${opp} 造成 ${ev.effective} 点伤害${grazeGrowthNote(ev)}`);
+              }
+            }
+          }
+        } else if (ev.type === 'skill') {
+          const skillName = ev.skill ? `「${ev.skill}」` : '';
+          if (ev.heal > 0) {
+            lines.push(`💖 ${me} 使用技能${skillName}，回复 ${ev.heal} 点生命`);
+          } else {
+            lines.push(`🎇 ${me} 使用技能${skillName}，对 ${opp} 造成 ${ev.damage} 点伤害`);
+          }
+        } else if (ev.type === 'pray') {
+          if (!ev.success) {
+            lines.push(`🍀 ${me} 的祈福被打断！`);
+          } else if (ev.bonus === 'attack') {
+            lines.push(`🍀 ${me} 祈福成功：金币 +100，攻击 +10`);
+          } else {
+            lines.push(`🍀 ${me} 祈福成功：金币 +100，生命 +150`);
+          }
+        } else if (ev.type === 'heal') {
+          if (!ev.success) {
+            lines.push(`💔 ${me} 的恢复被打断！`);
+          } else {
+            lines.push(`💖 ${me} 恢复 ${ev.value} 点生命`);
+          }
+        } else if (ev.type === 'block') {
+          lines.push(`🛡️ ${me} 摆出了防御姿态`);
+        }
+      }
+      return {
+        round: block.round,
+        actions: block.actions,
+        lines,
+        events: (block.events || []).map((ev) => ({ ...ev })),
+      };
+    });
   }
 
   // ---------- 推送 ----------
@@ -413,7 +1003,15 @@ export function createHeroServer() {
   function stateFor(room, slot) {
     const oppIdx = otherIndex(slot.id);
     const opp = room.players[oppIdx];
-    const showOppHero = room.phase === 'playing' || room.phase === 'finished';
+    const duelBlind = room.duel && room.phase === 'playing';
+    const showOppHero = !duelBlind && (room.phase === 'playing' || room.phase === 'finished');
+    // 决斗进行中只公开对手已选的英雄与技能；当前生命、攻击、金币、冷却等仍在 hero 中隐藏
+    const oppIdentity = duelBlind && opp && opp.hero
+      ? { name: opp.hero.name, skill: opp.hero.skill.name }
+      : null;
+    const logNotes = (room.roundLogNotes || [])
+      .filter((note) => !duelBlind || note.actor === slot.id)
+      .map((note) => note.line);
 
     let result = null;
     if (room.result) {
@@ -432,6 +1030,11 @@ export function createHeroServer() {
     return {
       v: 1,
       room: room.code,
+      mode: room.mode,
+      duel: !!room.duel,
+      // 对外不暴露本轮随机抽到的内部模型；真实编号只写入内部训练记录。
+      difficulty: room.mode === 'ai' ? 'unified' : null,
+      difficultyLabel: null,
       phase: room.phase,
       round: room.round,
       you: {
@@ -449,14 +1052,18 @@ export function createHeroServer() {
         ? {
             id: opp.id,
             name: opp.name,
-            connected: opp.clients.size > 0,
+            connected: opp.isAI ? true : opp.clients.size > 0,
             selected: opp.selected,
             submitted: opp.submittedAction !== null,
             rematch: room.rematchVotes.has(opp.id),
+            isAI: !!opp.isAI,
+            difficulty: null,
             hero: showOppHero && opp.hero ? opp.hero.toView() : null,
+            heroIdentity: oppIdentity,
           }
         : null,
-      log: room.log,
+      log: duelBlind ? duelPublicLog(room, slot.id) : room.log,
+      logNotes,
       result,
       server: {
         port: runtime.port,
@@ -475,10 +1082,11 @@ export function createHeroServer() {
     };
   }
 
-  function broadcast(room) {
+  function broadcast(room, onlySlotId = null) {
     room.touchedAt = Date.now();
     for (const slot of room.players) {
       if (!slot) continue;
+      if (onlySlotId !== null && slot.id !== onlySlotId) continue;
       for (const res of [...slot.clients]) {
         try {
           res.write(`data: ${JSON.stringify(stateFor(room, slot))}\n\n`);
@@ -520,6 +1128,13 @@ export function createHeroServer() {
       });
     }
 
+    if (req.method === 'GET' && pathname === '/api/selfplay') {
+      return sendJson(res, 200, {
+        ok: true,
+        selfplay: selfplayWorker ? selfplayWorker.status() : { enabled: false },
+      });
+    }
+
     if (req.method === 'GET' && pathname === '/api/state') {
       const code = String(url.searchParams.get('room') ?? '').trim();
       const token = String(url.searchParams.get('token') ?? '');
@@ -535,9 +1150,32 @@ export function createHeroServer() {
     switch (pathname) {
       case '/api/create': {
         const name = cleanName(body.name);
-        const room = createRoom(name);
+        const mode = body.mode === 'ai' ? 'ai' : body.mode === 'duel' ? 'duel' : 'pvp';
+        const isAi = mode === 'ai';
+        const duel = mode === 'duel' || (isAi && body.duel === true);
+        let difficulty = null;
+        if (isAi) {
+          // 每次开局均匀随机分配一个内部模型；请求里传入的 difficulty 会被忽略。
+          difficulty = chooseUnifiedAiDifficulty();
+        }
+        const room = createRoom(name, { mode, difficulty, duel });
+        if (isAi) {
+          room.players[1] = newSlot(1, UNIFIED_AI_NAME, {
+            token: null,
+            isAI: true,
+            difficulty,
+          });
+          startSelecting(room);
+        }
         const slot = room.players[0];
-        return sendJson(res, 200, { ok: true, room: room.code, token: slot.token, playerId: slot.id });
+        return sendJson(res, 200, {
+          ok: true,
+          room: room.code,
+          token: slot.token,
+          playerId: slot.id,
+          mode: room.mode,
+          duel: !!room.duel,
+        });
       }
 
       case '/api/join': {
@@ -571,6 +1209,7 @@ export function createHeroServer() {
         }
         slot.hero = fighter;
         slot.selected = true;
+        if (room.mode === 'ai') selectAiFighter(room);
         if (room.players.every((p) => p && p.selected)) startBattle(room);
         broadcast(room);
         return sendJson(res, 200, { ok: true });
@@ -585,10 +1224,16 @@ export function createHeroServer() {
         if (action === 'skill' && slot.hero.coolDown > 0) {
           throw new ApiError(`技能冷却中（还需 ${slot.hero.coolDown} 回合）`);
         }
+        const trainingSample = sampleHumanAction(room, slot, action);
         slot.submittedAction = action;
-        const [p0, p1] = room.players;
-        if (p0.submittedAction !== null && p1.submittedAction !== null) {
-          resolveRoomRound(room);
+        commitHumanAction(room, trainingSample);
+        if (room.mode === 'ai') {
+          resolveAiRound(room);
+        } else {
+          const [p0, p1] = room.players;
+          if (p0.submittedAction !== null && p1.submittedAction !== null) {
+            resolveRoomRound(room);
+          }
         }
         broadcast(room);
         return sendJson(res, 200, { ok: true });
@@ -597,15 +1242,35 @@ export function createHeroServer() {
       case '/api/buy': {
         const { room, slot } = locate(body);
         if (room.phase !== 'playing') throw new ApiError('战斗开始后才能购买装备');
-        const r = slot.hero.buy(Number(body.index));
+        const index = Number(body.index);
+        const trainingSample = sampleHumanBuy(room, slot, index);
+        const r = slot.hero.buy(index);
         if (!r.ok) throw new ApiError(r.error);
-        broadcast(room);
+        commitHumanBuy(room, slot, trainingSample);
+        if (!Array.isArray(room.roundLogNotes)) room.roundLogNotes = [];
+        room.roundLogNotes.push({
+          actor: slot.id,
+          line: purchaseLogLine(slot, r.item.name),
+        });
+        // 决斗模式中购买只推送给购买者，避免用 SSE 推送时机推测对手是否在攒钱
+        broadcast(room, room.duel ? slot.id : null);
         return sendJson(res, 200, { ok: true, item: r.item });
       }
 
       case '/api/rematch': {
         const { room, slot } = locate(body);
         if (room.phase !== 'finished') throw new ApiError('当前对局尚未结束');
+        if (room.mode === 'ai') {
+          room.difficulty = chooseUnifiedAiDifficulty();
+          const ai = room.players.find((p) => p && p.isAI);
+          if (ai) {
+            ai.difficulty = room.difficulty;
+            ai.name = UNIFIED_AI_NAME;
+          }
+          startSelecting(room);
+          broadcast(room);
+          return sendJson(res, 200, { ok: true });
+        }
         room.rematchVotes.add(slot.id);
         if (room.players.every((p) => p && room.rematchVotes.has(p.id))) {
           startSelecting(room);
@@ -621,7 +1286,7 @@ export function createHeroServer() {
         }
         slot.clients.clear();
         room.players[idx] = null;
-        if (room.players.every((p) => !p)) {
+        if (room.mode === 'ai' || room.players.every((p) => !p)) {
           rooms.delete(room.code);
         } else {
           resetToWaiting(room);
@@ -757,13 +1422,28 @@ function lanAddresses() {
 }
 
 function parseArgs(argv) {
-  const args = { port: null, tunnel: true, cpolar: DEFAULT_CPOLAR };
+  const envInterval = Number(process.env.HEROBATTLE_SELFPLAY_INTERVAL_MS);
+  const args = {
+    port: null,
+    tunnel: true,
+    cpolar: DEFAULT_CPOLAR,
+    selfplay: process.env.HEROBATTLE_SELFPLAY !== '0',
+    selfplayInterval:
+      Number.isFinite(envInterval) && envInterval >= 1000
+        ? Math.floor(envInterval)
+        : DEFAULT_SELFPLAY_INTERVAL_MS,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--port' && argv[i + 1]) args.port = Number(argv[++i]);
     else if (a === '--no-tunnel') args.tunnel = false;
     else if (a === '--tunnel') args.tunnel = true;
     else if (a === '--cpolar' && argv[i + 1]) args.cpolar = argv[++i];
+    else if (a === '--no-selfplay') args.selfplay = false;
+    else if (a === '--selfplay') args.selfplay = true;
+    else if (a === '--selfplay-interval' && argv[i + 1]) {
+      args.selfplayInterval = Number(argv[++i]);
+    }
   }
   if (args.port == null && process.env.PORT) args.port = Number(process.env.PORT);
   if (!args.port) args.port = 8000;
@@ -798,7 +1478,15 @@ if (isMain) {
     console.error('端口号无效，请使用 --port 8000 这样的形式');
     process.exit(1);
   }
-  const server = createHeroServer();
+  if (!Number.isFinite(args.selfplayInterval) || args.selfplayInterval < 1000) {
+    console.error('模型互搏间隔无效，请使用不小于 1000 的毫秒值');
+    process.exit(1);
+  }
+  const selfplay = args.selfplay
+    ? createSelfPlayWorker({ intervalMs: args.selfplayInterval })
+    : null;
+  const server = createHeroServer({ selfplay });
+  if (selfplay) server.on('close', () => selfplay.stop());
   server.on('error', (e) => {
     if (e.code === 'EADDRINUSE') {
       console.error(`端口 ${port} 已被占用，请换一个端口：node server.mjs --port ${port + 1}`);
@@ -810,7 +1498,13 @@ if (isMain) {
 
   server.listen(port, '0.0.0.0', async () => {
     runtime.port = port;
-    printBanner(port);
+    selfplay?.start();
+    const extra = selfplay
+      ? [
+          `  模型互搏：每 ${args.selfplayInterval / 1000} 秒随机运行一局，持续写入 data/selfplay-decisions.jsonl.gz`,
+        ]
+      : ['  模型互搏：已关闭'];
+    printBanner(port, extra);
 
     if (!args.tunnel) {
       console.log('  🛜 已关闭自动内网穿透（--no-tunnel）');
@@ -840,6 +1534,7 @@ if (isMain) {
   });
 
   const shutdown = () => {
+    selfplay?.stop();
     stopCpolar();
   };
   process.on('SIGINT', () => {

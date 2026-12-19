@@ -6,6 +6,7 @@ const $$ = (sel) => [...document.querySelectorAll(sel)];
 
 const LS_SESSION = 'herobattle.session.v1';
 const LS_NAME = 'herobattle.name.v1';
+const LS_GUIDE_SEEN = 'herobattle.guide.seen.v1';
 
 const ACTION_TEXT = { attack: '攻击', skill: '技能', pray: '祈福', heal: '恢复', block: '格挡' };
 
@@ -28,6 +29,7 @@ const S = {
   animQueue: [],
   animRunning: false,
   animating: false,
+  guideAutoOpened: false,
 };
 
 let currentScreen = 'lobby';
@@ -36,6 +38,11 @@ let currentScreen = 'lobby';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/** 决斗模式：PvP 决斗为 mode='duel'；人机决斗为 mode='ai' + duel=true。战绩记录同样带 duel 标记 */
+function isDuelMode(x) {
+  return !!x && (x.mode === 'duel' || x.duel === true);
 }
 
 function toast(msg, ms = 2400) {
@@ -98,6 +105,7 @@ function clearSession() {
 
 function showScreen(name) {
   if (currentScreen === name) return;
+  if (name !== 'battle') hideResult();
   currentScreen = name;
   for (const el of $$('.screen')) el.classList.toggle('hidden', el.id !== 'screen-' + name);
   window.scrollTo(0, 0);
@@ -170,6 +178,7 @@ function stageInfo(st) {
   const opp = st.opponent || {};
   const yh = you.hero;
   const oh = opp.hero;
+  const identity = opp.heroIdentity || null;
   return {
     self: {
       name: you.name || '',
@@ -179,9 +188,11 @@ function stageInfo(st) {
     },
     enemy: {
       name: opp.name || '',
-      hero: oh ? oh.name : '',
-      skill: oh && oh.skill ? oh.skill.name : '',
-      hp: oh ? oh.health : 0,
+      // 决斗进行中公开对手所选英雄与技能，但不下发当前生命，舞台也不播放会暴露状态的逐击演出
+      hero: oh ? oh.name : (identity ? identity.name : ''),
+      skill: oh && oh.skill ? oh.skill.name : (identity ? identity.skill : ''),
+      hp: oh ? oh.health : undefined,
+      hidden: false,
     },
   };
 }
@@ -196,6 +207,12 @@ function resetStage() {
 /** 新状态里若多了一个回合块，就排进演出队列；断线跳跃多块时直接跳到结果 */
 function queueRoundAnimation(st, prev, prevLogLen, info) {
   const log = st.log || [];
+  if (isDuelMode(st) && st.phase === 'playing') {
+    // 决斗模式只隐藏对手当前状态：英雄外观与技能公开，但不播放会推断对手生命/属性的逐击演出
+    S.logLen = log.length;
+    if (!S.animating) HBStage.sync(info);
+    return;
+  }
   const newCount = log.length - prevLogLen;
   S.logLen = log.length;
   if (newCount <= 0) {
@@ -368,15 +385,24 @@ async function pollServerInfo() {
 // ───────────────────────── 历史战绩 / 复盘 ─────────────────────────
 
 let historyCache = [];
+let historyStatus = 'idle';
+let historyRequestId = 0;
 
 async function loadHistory() {
+  const requestId = ++historyRequestId;
+  historyStatus = 'loading';
+  renderHistory();
   try {
     const res = await fetch('/api/history?limit=100', { cache: 'no-store' });
     const data = await res.json();
-    if (data && data.ok) historyCache = data.list || [];
-    else historyCache = [];
+    if (requestId !== historyRequestId) return;
+    if (!res.ok || !data || !data.ok) throw new Error('排行榜数据读取失败');
+    historyCache = data.list || [];
+    historyStatus = 'loaded';
   } catch {
+    if (requestId !== historyRequestId) return;
     historyCache = [];
+    historyStatus = 'error';
   }
   renderHistory();
 }
@@ -396,9 +422,26 @@ function pAttack(p) { return p?.attack ?? p?.hero?.attack_power ?? 0; }
 function pGold(p) { return p?.gold ?? p?.hero?.gold ?? 0; }
 function pHp(p) { return p?.finalHp ?? p?.hero?.health ?? 0; }
 
+function aiModelText(m) {
+  const model = m && m.aiModel;
+  if (!model || !model.id) return '';
+  return model.id + (Number.isFinite(model.update) ? ` · update ${model.update}` : '');
+}
+
+function aiModelBadge(m) {
+  if (!m || m.mode !== 'ai') return '';
+  const text = aiModelText(m);
+  const title = m.aiModel?.label ? ` title="${esc(m.aiModel.label)}"` : '';
+  return `<span class="model-badge"${title}>AI 模型 ${esc(text || '未知')}</span>`;
+}
+
 function renderHistory() {
   const listEl = $('#history-list');
-  if (!historyCache.length) {
+  if (historyStatus === 'idle' || historyStatus === 'loading') {
+    listEl.innerHTML = '<p class="hint center">正在读取战绩…</p>';
+  } else if (historyStatus === 'error') {
+    listEl.innerHTML = '<p class="hint center">读取战绩失败，请返回大厅后重试。</p>';
+  } else if (!historyCache.length) {
     listEl.innerHTML = '<p class="hint center">还没有对局记录，先打一局吧。</p>';
   } else {
     listEl.innerHTML = historyCache
@@ -414,7 +457,7 @@ function renderHistory() {
           <button class="history-card" data-match="${esc(m.id)}">
             <div class="hc-top">
               <span class="hc-time">${esc(m.time)}</span>
-              <span class="hc-meta">房间 ${esc(m.room)} · ${m.rounds} 回合</span>
+              <span class="hc-meta">${isDuelMode(m) ? '<span class="mode-badge">决斗</span>' : ''}${aiModelBadge(m)}房间 ${esc(m.room)} · ${m.rounds} 回合</span>
             </div>
             <div class="hc-players">${side(a)}<span class="hc-vs">VS</span>${side(b)}</div>
             <div class="hc-reason">${esc(m.reason || '')}</div>
@@ -426,6 +469,16 @@ function renderHistory() {
 }
 
 function renderRank() {
+  const listEl = $('#rank-list');
+  if (historyStatus === 'idle' || historyStatus === 'loading') {
+    listEl.innerHTML = '<p class="hint center">正在读取排行榜…</p>';
+    return;
+  }
+  if (historyStatus === 'error') {
+    listEl.innerHTML = '<p class="hint center">读取排行榜失败，请返回大厅后重试。</p>';
+    return;
+  }
+
   const rows = [];
   for (const m of historyCache) {
     for (const p of m.players || []) {
@@ -443,7 +496,7 @@ function renderRank() {
   rows.sort((a, b) => a.rounds - b.rounds || String(a.time).localeCompare(String(b.time)));
   const top = rows.slice(0, 10);
   $('#rank-list').innerHTML = top.length
-    ? top
+    ? '<p class="hint rank-note">近 100 场里最快获胜的 10 场（含 AI）</p>' + top
         .map(
           (r, i) => `
         <div class="rank-row">
@@ -456,8 +509,27 @@ function renderRank() {
     : '<p class="hint center">还没有获胜记录。</p>';
 }
 
+function selectHistoryTab(name) {
+  const tabs = document.querySelector('#screen-history .tabs');
+  if (!tabs) return;
+  for (const tab of tabs.querySelectorAll('[data-tab]')) {
+    tab.classList.toggle('active', tab.dataset.tab === name);
+  }
+  const isRank = name === 'rank';
+  $('#history-list').classList.toggle('hidden', isRank);
+  $('#rank-list').classList.toggle('hidden', !isRank);
+  if (isRank) renderRank();
+}
+
+function openHistory() {
+  selectHistoryTab('matches');
+  showScreen('history');
+  return loadHistory();
+}
+
 function buildReplayText(m) {
   const [a, b] = m.players || [];
+  const model = aiModelText(m);
   const line = (p) =>
     `${p?.name || '—'}（${pHeroName(p)}·${pSkillName(p)}）HP ${pHp(p)} ${resultTag(p)}`;
   const body = (m.log || [])
@@ -471,7 +543,8 @@ function buildReplayText(m) {
     )
     .join('\n');
   return [
-    `英雄对战复盘 · ${m.time} · 共 ${m.rounds} 回合`,
+    `英雄对战复盘${isDuelMode(m) ? ' · 决斗模式' : ''} · ${m.time} · 共 ${m.rounds} 回合`,
+    m.mode === 'ai' ? `AI 模型：${model || '未知'}` : '',
     `${line(a)}  VS  ${line(b)}`,
     m.result?.reason ? `结果：${m.result.reason}` : '',
     body,
@@ -487,15 +560,19 @@ async function openReplay(id) {
     if (!data || !data.ok) return toast('找不到这条对局记录');
     const m = data.match;
     const [a, b] = m.players || [];
-    const side = (p) => `
+    const side = (p, index) => {
+      const model = index === 1 ? aiModelText(m) : '';
+      return `
       <div class="rh-side ${p && p.result === 'win' ? 'win' : ''}">
         <b>${esc(p?.name || '—')}</b>
         <span>${esc(pHeroName(p))} · ${esc(pSkillName(p))}</span>
+        ${model ? `<div class="rh-model"><span>AI 模型</span><b>${esc(model)}</b></div>` : ''}
         <small>剩余 HP ${pHp(p)} · 攻击 ${pAttack(p)} · 金币 ${pGold(p)}</small>
       </div>`;
+    };
     $('#replay-head').innerHTML = `
-      <div class="rh-time">${esc(m.time)} · 房间 ${esc(m.room)} · 共 ${m.rounds} 回合</div>
-      <div class="rh-vs">${side(a)}<div class="rh-mid">${esc(m.result?.reason || '')}</div>${side(b)}</div>`;
+      <div class="rh-time">${isDuelMode(m) ? '<span class="mode-badge">决斗模式</span>' : ''}${esc(m.time)} · 房间 ${esc(m.room)} · 共 ${m.rounds} 回合</div>
+      <div class="rh-vs">${side(a, 0)}<div class="rh-mid">${esc(m.result?.reason || '')}</div>${side(b, 1)}</div>`;
     $('#replay-log').innerHTML = (m.log || [])
       .map((block) => {
         const head = block.round > 0 ? `<div class="log-round">第 ${block.round} 回合</div>` : '';
@@ -504,6 +581,7 @@ async function openReplay(id) {
       })
       .join('');
     S.replayText = buildReplayText(m);
+    hideResult();
     showScreen('replay');
   } catch {
     toast('读取复盘失败');
@@ -526,10 +604,13 @@ function updatePreview(index = previewIndex) {
   const name = names[previewIndex];
   const hero = roster.find((h) => h.name === name);
   const stats = hero ? attributes(hero) : '';
+  const trait = hero && hero.trait_name ? `${hero.trait_name}：${hero.trait_desc}` : '';
   if ($('#preview-name').textContent === name && $('#preview-stats').innerHTML === stats
+      && $('#preview-trait').textContent === trait
       && $('#portraits [aria-pressed="true"]')) return;
   $('#preview-name').textContent = name;
   $('#preview-stats').innerHTML = stats;
+  $('#preview-trait').textContent = trait;
   HBHeroes.preview(name);
   for (const btn of $$('#portraits button')) {
     btn.setAttribute('aria-pressed', String(Number(btn.dataset.index) === previewIndex));
@@ -555,6 +636,7 @@ function initLobby() {
       + pick(['旅人', '骑士', '歌者', '游侠', '猎手', '术士', '剑客', '领主']);
   });
   $('#btn-rules').addEventListener('click', () => $('#rules').showModal());
+  $('#btn-tactics').addEventListener('click', () => $('#tactics').showModal());
 }
 
 function getName() {
@@ -568,11 +650,24 @@ function getName() {
   return name;
 }
 
-async function createRoom() {
+async function createRoom(mode = 'pvp') {
   if (S.acting) return;
   S.acting = true;
   try {
-    const r = await api('/api/create', { name: getName() });
+    const r = await api('/api/create', { name: getName(), mode });
+    enterRoom(r.room, r.token);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    S.acting = false;
+  }
+}
+
+async function createAiGame(duel = false) {
+  if (S.acting) return;
+  S.acting = true;
+  try {
+    const r = await api('/api/create', { name: getName(), mode: 'ai', duel: !!duel });
     enterRoom(r.room, r.token);
   } catch (e) {
     toast(e.message);
@@ -601,6 +696,8 @@ async function joinRoom() {
 function renderRoom() {
   const st = S.state;
   if (!st) return;
+  const topTag = $('#screen-room .topbar .tag');
+  if (topTag) topTag.textContent = isDuelMode(st) ? '等待对手 · 决斗模式' : '等待对手';
   $('#room-code').textContent = st.room;
   if (st.server) renderServerInfo(st.server);
   else $('#room-addr').textContent = location.host;
@@ -619,12 +716,15 @@ function renderRoom() {
 
   const oppEl = $('#seat-opp');
   if (opp) {
+    const oppSub = opp.isAI
+      ? '人机对手 · 随机出战'
+      : (opp.connected ? '已就位' : '已断线，等待重连…');
     oppEl.className = 'seat filled opp';
     oppEl.innerHTML = `
       <span class="avatar">${esc(opp.name.slice(0, 1))}</span>
       <div>
         <div class="seat-name">${esc(opp.name)}</div>
-        <div class="seat-sub">${opp.connected ? '已就位' : '已断线，等待重连…'}</div>
+        <div class="seat-sub">${esc(oppSub)}</div>
       </div>
       <span class="online-dot ${opp.connected ? 'on' : 'off'}"></span>`;
   } else {
@@ -643,6 +743,14 @@ function renderRoom() {
 function renderSelect() {
   const st = S.state;
   if (!st) return;
+  const topTag = $('#screen-select .topbar .tag');
+  if (topTag) {
+    topTag.textContent = isDuelMode(st)
+      ? (st.mode === 'ai' ? '选择出战阵容 · 人机决斗' : '选择出战阵容 · 决斗模式')
+      : '选择出战阵容';
+  }
+  const duelBanner = $('#select-duel-banner');
+  if (duelBanner) duelBanner.classList.toggle('hidden', !isDuelMode(st));
   const meta = st.meta;
   const self = st.you;
   const opp = st.opponent;
@@ -657,8 +765,9 @@ function renderSelect() {
   if (grid.dataset.roster !== key) {
     grid.dataset.roster = key;
     grid.innerHTML = meta.heroes.map((h, i) => `
-      <button class="pick" data-hero="${i}">
+      <button class="pick" data-hero="${i}" title="${esc(h.trait_name ? h.trait_name + '：' + h.trait_desc : '')}">
         <span class="p-name">${esc(h.name)}</span>
+        <span class="p-trait">${esc(h.trait_name || '')}</span>
         <span class="attributes">${attributes(h)}</span>
       </button>`).join('');
     meta.heroes.forEach((h, i) => grid.children[i].prepend(HBHeroes.portrait(h.name, true)));
@@ -666,8 +775,15 @@ function renderSelect() {
       <button class="pick" data-skill="${i}">
         <i class="ico" style="--tile:${12 + i}"></i>
         <span class="p-name">${esc(s.name)}</span>
-        <span class="p-desc">${s.damage ? '伤害 ' + s.damage : '回复 250'} · 冷却 ${s.cool_down} 回合</span>
+        <span class="p-desc">${s.damage ? '伤害 ' + s.damage : '回复 ' + (s.heal || 200)} · 冷却 ${s.cool_down} 回合</span>
       </button>`).join('');
+  }
+  const traitHintEl = $('#select-trait-desc');
+  if (traitHintEl) {
+    const picked = S.selHero !== null ? meta.heroes[S.selHero] : null;
+    traitHintEl.textContent = picked
+      ? `${picked.name} · ${picked.trait_name}：${picked.trait_desc}`
+      : '选择英雄查看成长特性';
   }
   for (const btn of $$('#screen-select .pick')) {
     const active = btn.hasAttribute('data-hero')
@@ -679,7 +795,11 @@ function renderSelect() {
   }
 
   const pill = $('#select-opp-status');
-  if (!opp) {
+  const isAi = st.mode === 'ai';
+  if (isAi) {
+    pill.textContent = isDuelMode(st) ? '人机决斗' : '人机对战';
+    pill.className = 'pill ready';
+  } else if (!opp) {
     pill.textContent = '等待对手';
     pill.className = 'pill';
   } else if (opp.selected) {
@@ -691,7 +811,13 @@ function renderSelect() {
   }
 
   const btn = $('#btn-confirm-select');
-  if (self.selected) {
+  if (isAi) {
+    btn.disabled = self.selected || S.selHero === null || S.selSkill === null;
+    btn.textContent = self.selected ? '已确认' : '确认出战';
+    $('#select-hint').textContent = isDuelMode(st)
+      ? '确认阵容后立即与 AI 开战；决斗模式下公开对手英雄与技能，当前状态在结算前隐藏。'
+      : '确认阵容后立即与 AI 开战。';
+  } else if (self.selected) {
     btn.disabled = true;
     btn.textContent = '已确认 · 等待对手';
     $('#select-hint').textContent = '你的阵容已锁定，对手确认后自动开战。';
@@ -726,8 +852,14 @@ async function confirmSelect() {
 
 // ───────────────────────── 战斗 ─────────────────────────
 
-function hpPercent(hp, maxHp) {
-  return Math.max(0, Math.min(100, (Math.max(0, hp) / maxHp) * 100));
+function hpPercent(hp, initialHp) {
+  return Math.max(0, Math.min(100, (Math.max(0, hp) / Math.max(1, initialHp)) * 100));
+}
+
+function hpSummary(hp, initialHp) {
+  const current = Math.max(0, Math.round(hp));
+  const ratio = Math.round((Math.max(0, hp) / Math.max(1, initialHp)) * 100);
+  return `${current} · ${ratio}%`;
 }
 
 /** 舞台每次扣血/回血时，只更新两侧血量数字与血条，避免整页重绘 */
@@ -736,15 +868,14 @@ function updateLiveHpDom(live) {
   if (!st || !live || currentScreen !== 'battle') return;
   const yh = st.you && st.you.hero;
   const oh = st.opponent && st.opponent.hero;
-  const maxHp = Math.max(1, yh ? yh.health : 0, oh ? oh.health : 0, live.self, live.enemy);
   if (yh) {
-    $('#self-hp').textContent = live.self;
-    $('#self-hp-fill').style.width = hpPercent(live.self, maxHp) + '%';
+    $('#self-hp').textContent = hpSummary(live.self, yh.initial_health);
+    $('#self-hp-fill').style.width = hpPercent(live.self, yh.initial_health) + '%';
     $('#fighter-self').classList.toggle('dead', live.self <= 0);
   }
   if (oh) {
-    $('#enemy-hp').textContent = live.enemy;
-    $('#enemy-hp-fill').style.width = hpPercent(live.enemy, maxHp) + '%';
+    $('#enemy-hp').textContent = hpSummary(live.enemy, oh.initial_health);
+    $('#enemy-hp-fill').style.width = hpPercent(live.enemy, oh.initial_health) + '%';
     $('#fighter-enemy').classList.toggle('dead', live.enemy <= 0);
   }
 }
@@ -752,25 +883,40 @@ function updateLiveHpDom(live) {
 function renderBattle() {
   const st = S.state;
   if (!st) return;
+  if (st.phase === 'playing' && !S.guideAutoOpened) {
+    S.guideAutoOpened = true;
+    let seen = false;
+    try { seen = localStorage.getItem(LS_GUIDE_SEEN) === '1'; } catch { /* ignore */ }
+    if (!seen) {
+      const guide = $('.battle-guide');
+      if (guide) guide.open = true;
+      try { localStorage.setItem(LS_GUIDE_SEEN, '1'); } catch { /* ignore */ }
+    }
+  }
   const you = st.you;
   const opp = st.opponent;
   const yh = you.hero;
   const oh = opp && opp.hero;
+  const duel = isDuelMode(st);
+  const duelBlind = duel && st.phase === 'playing';
+  $('#screen-battle').classList.toggle('duel-blind', duelBlind);
+  const duelBanner = $('#battle-duel-banner');
+  if (duelBanner) duelBanner.classList.toggle('hidden', !duelBlind);
 
-  $('#battle-room').textContent = st.room;
+  $('#battle-room-label').textContent = st.mode === 'ai' ? '人机' : duel ? '决斗' : '房间';
+  $('#battle-room').textContent = st.mode === 'ai' ? (duel ? '人机决斗' : '人机对战') : st.room;
   $('#battle-round').textContent = st.phase === 'finished' ? `共 ${st.round} 回合` : `第 ${st.round} 回合`;
   $('#vs-round').textContent = st.round;
 
   // 演出进行中，血条跟着舞台上的实际扣血走，而不是提前跳到回合结果
   const live = S.animating && window.HBStage ? HBStage.getLiveHp() : null;
-  const maxHp = Math.max(1, yh ? yh.health : 0, oh ? oh.health : 0, live ? live.self : 0, live ? live.enemy : 0);
   const selfHp = live ? live.self : yh ? yh.health : 0;
   const enemyHp = live ? live.enemy : oh ? oh.health : 0;
 
   // 己方
   $('#self-name').textContent = you.name;
   $('#self-hero-name').textContent = yh ? yh.name : '—';
-  $('#self-hp').textContent = yh ? selfHp : 0;
+  $('#self-hp').textContent = yh ? hpSummary(selfHp, yh.initial_health) : '0';
   $('#self-skill').textContent = yh ? `技能 · ${yh.skill.name}` : '';
   const skillIndex = yh ? st.meta.skills.findIndex((s) => s.name === yh.skill.name) : -1;
   $('[data-action="skill"] .ico').style.setProperty('--tile', skillIndex === -1 ? 23 : 12 + skillIndex);
@@ -778,26 +924,39 @@ function renderBattle() {
     ? fighterStats(yh)
     : '';
   const selfFill = $('#self-hp-fill');
-  selfFill.style.width = hpPercent(yh ? selfHp : 0, maxHp) + '%';
+  selfFill.style.width = hpPercent(yh ? selfHp : 0, yh ? yh.initial_health : 1) + '%';
   $('#fighter-self').classList.toggle('dead', !!yh && selfHp <= 0);
   $('#self-state').textContent = st.phase === 'playing' && you.submitted ? '已出招' : '';
   $('#self-state').className = 'f-state hot';
 
   // 对手
   $('#enemy-name').textContent = opp ? opp.name : '等待对手…';
-  $('#enemy-hero-name').textContent = oh ? oh.name : '—';
-  $('#enemy-hp').textContent = oh ? enemyHp : 0;
-  $('#enemy-skill').textContent = oh ? `技能 · ${oh.skill.name}` : '';
-  $('#enemy-stats').innerHTML = oh
-    ? fighterStats(oh)
-    : '';
   const enemyFill = $('#enemy-hp-fill');
-  enemyFill.style.width = hpPercent(oh ? enemyHp : 0, maxHp) + '%';
-  $('#fighter-enemy').classList.toggle('dead', !!oh && enemyHp <= 0);
+  if (duelBlind) {
+    const identity = opp && opp.heroIdentity;
+    $('#enemy-hero-name').textContent = identity ? identity.name : '—';
+    $('#enemy-hp').textContent = '隐藏';
+    $('#enemy-skill').textContent = identity ? `技能 · ${identity.skill}` : '技能 · 隐藏';
+    $('#enemy-stats').innerHTML =
+      '<span class="chip duel-secret-chip">攻击 隐藏</span>' +
+      '<span class="chip duel-secret-chip">金币 隐藏</span>';
+    enemyFill.style.width = '0%';
+    $('#fighter-enemy').classList.remove('dead');
+  } else {
+    $('#enemy-hero-name').textContent = oh ? oh.name : '—';
+    $('#enemy-hp').textContent = oh ? hpSummary(enemyHp, oh.initial_health) : '0';
+    $('#enemy-skill').textContent = oh ? `技能 · ${oh.skill.name}` : '';
+    $('#enemy-stats').innerHTML = oh ? fighterStats(oh) : '';
+    enemyFill.style.width = hpPercent(oh ? enemyHp : 0, oh ? oh.initial_health : 1) + '%';
+    $('#fighter-enemy').classList.toggle('dead', !!oh && enemyHp <= 0);
+  }
 
   const enemyStateEl = $('#enemy-state');
   if (st.phase === 'playing') {
-    if (opp && !opp.connected) {
+    if (opp && opp.isAI) {
+      enemyStateEl.textContent = 'AI 对手';
+      enemyStateEl.className = 'f-state';
+    } else if (opp && !opp.connected) {
       enemyStateEl.textContent = '断线…';
       enemyStateEl.className = 'f-state off';
     } else if (opp && opp.submitted) {
@@ -820,7 +979,7 @@ function renderBattle() {
     let disabled = locked;
     let sub = '';
     if (act === 'attack') {
-      sub = yh ? `${Math.max(0, yh.attack_power - 30)}~${yh.attack_power}` : '';
+      sub = yh ? `${Math.ceil(yh.attack_power * 0.8)}~${yh.attack_power}` : '';
     } else if (act === 'skill') {
       if (yh && yh.cool_down > 0) {
         disabled = true;
@@ -829,11 +988,11 @@ function renderBattle() {
         sub = yh ? yh.skill.name : '';
       }
     } else if (act === 'pray') {
-      sub = '攻+20';
+      sub = '100金·攻/血';
     } else if (act === 'heal') {
       sub = '回复250';
     } else if (act === 'block') {
-      sub = '格挡225';
+      sub = yh && yh.trait && yh.trait.id === 'ironwall' ? yh.trait.note : '格挡225';
     }
     btn.disabled = disabled;
     btn.classList.toggle('chosen', playing && you.submitted && you.submittedAction === act);
@@ -866,16 +1025,20 @@ function renderBattle() {
 }
 
 function fighterStats(h) {
+  const trait = h.trait
+    ? `<span class="chip trait-chip" title="${esc(h.trait.desc || '')}">${esc(h.trait.name)}${h.trait.note ? ' · ' + esc(h.trait.note) : ''}</span>`
+    : '';
   return `<span class="chip" aria-label="攻击 ${h.attack_power}"><i class="ico sword"></i>${h.attack_power}</span>
           <span class="chip" aria-label="金币 ${h.gold}"><i class="ico coin"></i>${h.gold}</span>
-          <span class="chip"><i class="ico ice"></i>冷却 ${h.cool_down}</span>`;
+          <span class="chip"><i class="ico ice"></i>冷却 ${h.cool_down}</span>${trait}`;
 }
 
 function renderLog() {
   const st = S.state;
   const log = st.log || [];
+  const notes = Array.isArray(st.logNotes) ? st.logNotes : [];
   const last = log[log.length - 1];
-  const key = `${log.length}:${last ? last.lines.length : 0}:${st.phase}`;
+  const key = `${log.length}:${last ? last.lines.length : 0}:${notes.join('\u0001')}:${st.phase}`;
   if (key === S.lastLogKey) return;
 
   const isNew = log.length > S.lastLogCount;
@@ -883,14 +1046,18 @@ function renderLog() {
   S.lastLogCount = log.length;
 
   const el = $('#battle-log');
-  el.innerHTML = log
+  const blocks = log
     .map((block, bi) => {
       const fresh = isNew && bi === log.length - 1 ? ' fresh' : '';
       const head = block.round > 0 ? `<div class="log-round">第 ${block.round} 回合</div>` : '';
       const lines = block.lines.map((l) => `<div class="log-line">${esc(l)}</div>`).join('');
       return `<div class="log-block${fresh}">${head}${lines}</div>`;
-    })
-    .join('');
+    });
+  if (notes.length) {
+    const lines = notes.map((l) => `<div class="log-line">${esc(l)}</div>`).join('');
+    blocks.push(`<div class="log-block fresh"><div class="log-round">第 ${esc(st.round)} 回合</div>${lines}</div>`);
+  }
+  el.innerHTML = blocks.join('');
 
   requestAnimationFrame(() => {
     el.scrollTop = el.scrollHeight;
@@ -947,7 +1114,9 @@ function renderShop() {
   $('#shop-gold').textContent = hero.gold;
 
   $('#shop-list').innerHTML = st.meta.shop
-    .map((item, i) => {
+    .map((item, i) => ({ item, i }))
+    .sort((a, b) => a.item.price - b.item.price || a.i - b.i)
+    .map(({ item, i }) => {
       const parts = [];
       if (item.attack_bonus) parts.push(`攻击 +${item.attack_bonus}`);
       if (item.health_bonus) parts.push(`生命 +${item.health_bonus}`);
@@ -991,7 +1160,11 @@ function renderResult() {
   const oppVoted = !!(st.opponent && st.opponent.rematch);
   const replayBtn = $('#btn-view-replay');
   if (replayBtn) replayBtn.classList.toggle('hidden', !st.result.recordId);
-  if (st.you.rematch) {
+  if (st.mode === 'ai') {
+    btn.disabled = false;
+    btn.textContent = '再来一局';
+    $('#rematch-hint').textContent = '直接重新选择阵容，与 AI 再战一局';
+  } else if (st.you.rematch) {
     btn.disabled = true;
     btn.textContent = '已申请 · 等待对手';
     $('#rematch-hint').textContent = '对手同意后将重新选将开局';
@@ -1062,7 +1235,11 @@ function copyPublicAddress() {
 // ───────────────────────── 事件绑定与启动 ─────────────────────────
 
 function bindEvents() {
-  $('#btn-create').addEventListener('click', createRoom);
+  $('#btn-create').addEventListener('click', () => createRoom('pvp'));
+  $('#btn-create-duel').addEventListener('click', () => createRoom('duel'));
+  $('#btn-ai-game').addEventListener('click', () => createAiGame(false));
+  const aiDuelBtn = $('#btn-ai-duel');
+  if (aiDuelBtn) aiDuelBtn.addEventListener('click', () => createAiGame(true));
   $('#btn-join').addEventListener('click', joinRoom);
   $('#input-room').addEventListener('input', (e) => {
     e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
@@ -1144,23 +1321,17 @@ function bindEvents() {
   });
 
   // 历史战绩
-  $('#btn-history').addEventListener('click', () => {
-    showScreen('history');
-    loadHistory();
-  });
+  $('#btn-history').addEventListener('click', openHistory);
   $('#btn-history-back').addEventListener('click', () => showScreen('lobby'));
-  $('#btn-replay-back').addEventListener('click', () => showScreen('history'));
+  $('#btn-replay-back').addEventListener('click', openHistory);
   $('#btn-copy-replay').addEventListener('click', () => {
     if (!S.replayText) return toast('没有可复制的战报');
     copyText(S.replayText, '战报文本已复制');
   });
-  document.querySelector('.tabs').addEventListener('click', (e) => {
+  document.querySelector('#screen-history .tabs').addEventListener('click', (e) => {
     const tab = e.target.closest('[data-tab]');
     if (!tab) return;
-    for (const t of document.querySelectorAll('.tabs .tab')) t.classList.toggle('active', t === tab);
-    const isRank = tab.dataset.tab === 'rank';
-    $('#history-list').classList.toggle('hidden', isRank);
-    $('#rank-list').classList.toggle('hidden', !isRank);
+    selectHistoryTab(tab.dataset.tab);
   });
   $('#history-list').addEventListener('click', (e) => {
     const card = e.target.closest('[data-match]');

@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "description": "固定代际对比基线，供 sim/generation_eval.py 使用。每个百代边界保留一份规范 checkpoint，评估候选模型与 n-100、n-200、n-300 的同种子对局。",
+  "checkpoints": [
+    {
+      "update": 1000,
+      "file": "sim/baselines/ckpt_1000.pt",
+      "source": "sim/runs/ppo-combo-v3/ckpt_1000.pt"
+    },
+    {
+      "update": 1100,
+      "file": "sim/baselines/ckpt_1100.pt",
+      "source": "sim/runs/ppo-combo-v3/ckpt_1100.pt"
+    },
+    {
+      "update": 1125,
+      "file": "sim/baselines/ckpt_1125.pt",
+      "source": "sim/runs/ppo-robust-v16/ckpt_1125.pt"
+    },
+    {
+      "update": 1150,
+      "file": "sim/baselines/ckpt_1150.pt",
+      "source": "sim/runs/ppo-adaptive-v7/ckpt_1150.pt"
+    },
+    {
+      "update": 1200,
+      "file": "sim/baselines/ckpt_1200.pt",
+      "source": "sim/runs/ppo-adaptive-v7/ckpt_1200.pt"
+    },
+    {
+      "update": 1250,
+      "file": "sim/baselines/ckpt_1250.pt",
+      "source": "sim/runs/ppo-adaptive-v8/ckpt_1250.pt"
+    },
+    {
+      "update": 1300,
+      "file": "sim/baselines/ckpt_1300.pt",
+      "source": "sim/runs/ppo-adaptive-v8/ckpt_1300.pt"
+    },
+    {
+      "update": 1350,
+      "file": "sim/baselines/ckpt_1350.pt",
+      "source": "sim/runs/ppo-adaptive-v9/ckpt_1350.pt"
+    },
+    {
+      "update": 1400,
+      "file": "sim/baselines/ckpt_1400.pt",
+      "source": "sim/runs/ppo-adaptive-v9/ckpt_1400.pt"
+    },
+    {
+      "update": 1450,
+      "file": "sim/baselines/ckpt_1450.pt",
+      "source": "sim/runs/ppo-adaptive-v10/ckpt_1450.pt"
+    },
+    {
+      "update": 1500,
+      "file": "sim/baselines/ckpt_1500.pt",
+      "source": "sim/runs/ppo-adaptive-v10/ckpt_1500.pt"
+    },
+    {
+      "update": 1550,
+      "file": "sim/baselines/ckpt_1550.pt",
+      "source": "sim/runs/ppo-adaptive-v11/ckpt_1550.pt"
+    },
+    {
+      "update": 1600,
+      "file": "sim/baselines/ckpt_1600.pt",
+      "source": "sim/runs/ppo-adaptive-v11/ckpt_1600.pt"
+    },
+    {
+      "update": 1650,
+      "file": "sim/baselines/ckpt_1650.pt",
+      "source": "sim/runs/ppo-adaptive-v12/ckpt_1650.pt"
+    },
+    {
+      "update": 1700,
+      "file": "sim/baselines/ckpt_1700.pt",
+      "source": "sim/runs/ppo-adaptive-v12/ckpt_1700.pt"
+    }
+  ]
+}

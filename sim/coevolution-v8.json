@@ -1,0 +1,35 @@
+{
+  "name": "coevolution-v8-refine-from-control80",
+  "participants": [
+    {
+      "name": "tactician",
+      "checkpoint": "runs/coevolution-v6-control/policies/tactician/ckpt_0080.pt",
+      "hidden_sizes": [
+        256,
+        256
+      ],
+      "lr": 0.00006,
+      "temperature": 1.0,
+      "human_action_coef": 0.02,
+      "human_buy_coef": 0.03
+    },
+    {
+      "name": "research",
+      "checkpoint": "runs/coevolution-v6-control/policies/research/ckpt_0080.pt",
+      "lr": 0.00003,
+      "temperature": 1.0
+    },
+    {
+      "name": "counter",
+      "checkpoint": "runs/coevolution-v6-control/policies/counter/ckpt_0080.pt",
+      "lr": 0.00003,
+      "temperature": 1.0
+    },
+    {
+      "name": "hard",
+      "checkpoint": "runs/coevolution-v6-control/policies/hard/ckpt_0080.pt",
+      "lr": 0.00003,
+      "temperature": 1.0
+    }
+  ]
+}

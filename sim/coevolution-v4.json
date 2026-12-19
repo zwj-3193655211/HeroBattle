@@ -1,0 +1,30 @@
+{
+  "name": "coevolution-v4-best-seeds",
+  "participants": [
+    {
+      "name": "tactician",
+      "checkpoint": "runs/coevolution-v3/policies/tactician/ckpt_0140.pt",
+      "hidden_sizes": [256, 256],
+      "lr": 0.00012,
+      "temperature": 1.0
+    },
+    {
+      "name": "research",
+      "checkpoint": "runs/coevolution-v3/policies/research/ckpt_0140.pt",
+      "lr": 0.00006,
+      "temperature": 1.0
+    },
+    {
+      "name": "counter",
+      "checkpoint": "runs/coevolution-v2/policies/counter/ckpt_0150.pt",
+      "lr": 0.00006,
+      "temperature": 1.0
+    },
+    {
+      "name": "hard",
+      "checkpoint": "runs/coevolution-v2/policies/hard/ckpt_0150.pt",
+      "lr": 0.00006,
+      "temperature": 1.0
+    }
+  ]
+}

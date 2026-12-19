@@ -1,0 +1,47 @@
+{
+  "name": "coevolution-v17-tactician-diverse",
+  "participants": [
+    {
+      "name": "tactician",
+      "checkpoint": "runs/coevolution-v16-tactician-balanced/policies/tactician/ckpt_0600.pt",
+      "hidden_sizes": [256, 256],
+      "lr": 0.00003,
+      "temperature": 1.0
+    },
+    {
+      "name": "easy",
+      "checkpoint": "runs/coevolution-v12-mixed-refine/policies/easy/ckpt_0160.pt",
+      "lr": 0.00003,
+      "temperature": 1.0,
+      "learn": false
+    },
+    {
+      "name": "normal",
+      "checkpoint": "runs/coevolution-v12-mixed-refine/policies/normal/ckpt_0160.pt",
+      "lr": 0.00003,
+      "temperature": 1.0,
+      "learn": false
+    },
+    {
+      "name": "hard",
+      "checkpoint": "runs/coevolution-v12-mixed-refine/policies/hard/ckpt_0160.pt",
+      "lr": 0.00003,
+      "temperature": 1.0,
+      "learn": false
+    },
+    {
+      "name": "research",
+      "checkpoint": "runs/coevolution-v12-mixed-refine/policies/research/ckpt_0110.pt",
+      "lr": 0.00003,
+      "temperature": 1.0,
+      "learn": false
+    },
+    {
+      "name": "counter",
+      "checkpoint": "runs/coevolution-v12-mixed-refine/policies/counter/ckpt_0160.pt",
+      "lr": 0.00003,
+      "temperature": 1.0,
+      "learn": false
+    }
+  ]
+}
