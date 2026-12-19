@@ -2,6 +2,31 @@
 
 更新日期为 2026-12-18。完整实验轨迹和早期结果见 [HANDOFF_SCRATCH_TRAINING.md](D:/HeroBattle/HANDOFF_SCRATCH_TRAINING.md)。
 
+## 2026-12-19 按“模型池 + 专精训练 MoE”重做：7 专精重训入库、MoE v11 合并入池（12 内部对手）
+
+- **背景（用户反馈）**：30 回合重训后的 `v10-moe-u3400` 在真人对局里显得“笨”：对牧师时刺客专家 99–100% 只选普攻（JS 概率与 Python 重放一致，非运行时 bug；22 回合时代的 MoE v4/v6 在同一局面也是 96–99% 普攻，而 tactician 系会放火球术），而且被连续格挡也不改；另一局圣骑士第 19–30 回合连续格挡等血量比例判定。用户重申训练路线：**模型池对打（多个风格）、MoE 由多个专精模型训练来掌握各英雄、大参数模型（256×256 tactician）靠参数量提性能**。
+- **7 个专精按 30 回合规则重训**（`sim/runs/specialist-<slug>-r30`，从 `round30-research-new/ckpt_0060.pt` 128×128 续训 240 轮；对手池=6 个 30 回合通用模型（均匀）+ 狂战士规则 25% + 随机 5%；policy_kl 0.05；保存间隔 20 → 候选 u080…u300）。`sim/select_specialists.py` 已切到新目录/参考（REF=v10-moe-u3400，eval 缓存 `sim/runs/specialist-pilot/eval-r30`，默认 updates 80…300）。入选 7 个：
+
+  | 英雄 | 检查点 | 对规则 | 对随机 | 综合 |
+  |---|---|---|---|---|
+  | 圣骑士 | specialist-paladin-r30-u260 | 0.967 | 0.879 | 0.923 |
+  | 游侠 | specialist-ranger-r30-u240 | 0.899 | 0.889 | 0.894 |
+  | 法师 | specialist-mage-r30-u280 | 0.883 | 0.9025 | 0.8927 |
+  | 狂战士 | specialist-berserker-r30-u300 | 0.9155 | 0.8065 | 0.861 |
+  | 牧师 | specialist-priest-r30-u220 | 0.868 | 0.921 | 0.8945 |
+  | 刺客 | specialist-assassin-r30-u280 | 0.901 | 0.891 | 0.896 |
+  | 战士 | specialist-warrior-r30-u220 | 0.784 | 0.865 | 0.8245 |
+
+  已 `select_specialists.py --apply`：7 个权重导出到 `sim/weights/pool/specialist-*-r30-u*.json`，写入 `manifest.specialists`。
+- **MoE v11（逐英雄用专精池训练专家头后合并）**：驱动 `sim/runs/run_moe_experts_r30.py`。基线 `round30-v10-moe/ckpt_3400.pt`；每个英雄单独 `--moe --moe-freeze-trunk --specialist-hero <英雄>`，对手池 = **7 个新专精 + v10-u3360 / v26-u660 / v24-u930 / r30-research-u060**（均匀，anchor-prob 1.0）+ 狂战士规则 25% + 随机 5%，260 轮，lr 5e-5，policy_kl 0.05；7 个都完成（约 275 s/个，训练 win 0.87–0.96，显著高于联合训练的 0.70–0.80）。用 `merge_moe_experts.py` 合并成 `sim/runs/moe-v11-merged/ckpt_merged.pt`；Python/JS 对拍通过（误差 5e-7）。
+  - 整模型评估：**对规则 0.845 / 对随机 0.950 / 综合 0.8975**（v10 是 0.802 / 0.919 / 0.8605）；质量门仍只有自战 hero_spread 未过，口径未改。
+  - 池联赛（8 个对手双向各 1000 局）：**平均 0.8528**（vs v26-u660 0.974、vs 圣骑士/法师/刺客专精 0.933/0.921/0.899、vs v24-u930 0.774、vs v10-u3400 0.677、vs v10-u3360 0.654）；正面对战 v11 vs v10-u3400 = **0.677**、vs v26-u660 = **0.974**。
+- **入池**（`sim/runs/apply_moe_v11_to_pool.py`）：`v11-moe-u3660` 取代 `v10-moe-u3400`（其权重移入 `_retired/`）；manifest 备份 `manifest.json.bak-20261219-193927`。随机池现为 **12 个内部对手**：4 通用（v11-moe-u3660、v26-tactician-u660、v24-tactician-u930、r30-research-u060）+ 7 专精 + berserker-rule。
+- **线上验证**：8010 重启（新 PID 43600，错误日志为空）；`/api/selfplay` 的 12 个 `policyIds` 无 `policyErrors`，`failures=0`。
+- **仍在进行**：大参数 tactician v27（256×256，`sim/runs/round30-v27-tactician`，从 v26-u660 续训 300 轮，对手池 = v11 + v24 + r30-research + 7 专精 + v10-u3360，规则 25% + 随机 5%），完成后评估再决定是否入池。
+- **测试**：`node --test` 87 项通过；`pytest -q` 58 项通过。
+- 产物：`sim/runs/specialist-*-r30`、`sim/runs/moe-v11-expert-*`、`sim/runs/moe-v11-merged`、`sim/runs/pool-selection/specialists-20261219-192556.json`、`sim/runs/pool-selection/moe-v11-merged/latest.json`、`sim/runs/pool-selection/league/r30-v11-merged-summary.json`、`sim/runs/pool-selection/head-to-head/v11merged-vs-*.json`。
+
 ## 2026-12-19 决胜回合 22 → 30 + AI 最后两轮禁祈福 + 全池重训
 
 - **规则改动**：`game.mjs` 的 `MAX_ROUNDS` 由 22 改为 **30**（血量比例判定文案同步）；`README.md` / `public/index.html` / `HANDOFF.md` / `main.py` / `hero_battle.py` 同步。

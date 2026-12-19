@@ -26,66 +26,59 @@ PY = sys.executable
 WEIGHTS_DIR = REPO / "sim" / "weights"
 POOL_DIR = WEIGHTS_DIR / "pool"
 MANIFEST_PATH = POOL_DIR / "manifest.json"
-REF = REPO / "sim/runs/coevolution-v12-mixed-refine/policies/research/ckpt_0050.pt"
-DEFAULT_EVAL_DIR = "sim/runs/specialist-pilot/eval"
+REF = REPO / "sim/runs/round30-v10-moe/ckpt_3400.pt"
+DEFAULT_EVAL_DIR = "sim/runs/specialist-pilot/eval-r30"
 DEFAULT_REPORT_DIR = "sim/runs/pool-selection"
-DEFAULT_UPDATES = "120,140,160,180,200,220,240,260"
+DEFAULT_UPDATES = "80,100,120,140,160,180,200,220,240,260,280,300"
 
 SPECIALISTS = [
     {
         "hero": "圣骑士",
         "slug": "paladin",
         "runs": [
-            "sim/runs/specialist-paladin-v12u100-rule",
-            "sim/runs/specialist-paladin-v12u100-rule-r2",
+            "sim/runs/specialist-paladin-r30",
         ],
     },
     {
         "hero": "游侠",
         "slug": "ranger",
         "runs": [
-            "sim/runs/specialist-ranger-v12u100-rule",
-            "sim/runs/specialist-ranger-v12u100-rule-r2",
+            "sim/runs/specialist-ranger-r30",
         ],
     },
     {
         "hero": "法师",
         "slug": "mage",
         "runs": [
-            "sim/runs/specialist-mage-v12u100-rule",
-            "sim/runs/specialist-mage-v12u100-rule-r2",
+            "sim/runs/specialist-mage-r30",
         ],
     },
     {
         "hero": "狂战士",
         "slug": "berserker",
         "runs": [
-            "sim/runs/specialist-berserker-v12u100-rule",
-            "sim/runs/specialist-berserker-v12u100-rule-r2",
+            "sim/runs/specialist-berserker-r30",
         ],
     },
     {
         "hero": "牧师",
         "slug": "priest",
         "runs": [
-            "sim/runs/specialist-priest-v12u100-rule",
-            "sim/runs/specialist-priest-v12u100-rule-r2",
+            "sim/runs/specialist-priest-r30",
         ],
     },
     {
         "hero": "刺客",
         "slug": "assassin",
         "runs": [
-            "sim/runs/specialist-assassin-v12u100-rule",
-            "sim/runs/specialist-assassin-v12u100-rule-r2",
+            "sim/runs/specialist-assassin-r30",
         ],
     },
     {
         "hero": "战士",
         "slug": "warrior",
         "runs": [
-            "sim/runs/specialist-warrior-v12u100-rule",
-            "sim/runs/specialist-warrior-v12u100-rule-r2",
+            "sim/runs/specialist-warrior-r30",
         ],
     },
 ]
@@ -310,7 +303,6 @@ def main() -> None:
                 -item["combined_score"],
                 -item["reference_score"],
                 -item["update"],
-                "-r2-" in item["id"],
                 item["id"],
             ),
         )
@@ -334,7 +326,7 @@ def main() -> None:
         best["specialist_hero"] = hero
         best["description"] = (
             f"英雄专精：{hero}（技能随机）；对规则 {best['rule_score']:.1%} / "
-            f"对随机 {best['random_score']:.1%} / 对参考 u050 {best['reference_score']:.1%}"
+            f"对随机 {best['random_score']:.1%} / 对参考 v10-moe-u3400 {best['reference_score']:.1%}"
         )
         selected.append(best)
 
