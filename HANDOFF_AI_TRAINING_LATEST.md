@@ -23,7 +23,8 @@
   - 池联赛（8 个对手双向各 1000 局）：**平均 0.8528**（vs v26-u660 0.974、vs 圣骑士/法师/刺客专精 0.933/0.921/0.899、vs v24-u930 0.774、vs v10-u3400 0.677、vs v10-u3360 0.654）；正面对战 v11 vs v10-u3400 = **0.677**、vs v26-u660 = **0.974**。
 - **入池**（`sim/runs/apply_moe_v11_to_pool.py`）：`v11-moe-u3660` 取代 `v10-moe-u3400`（其权重移入 `_retired/`）；manifest 备份 `manifest.json.bak-20261219-193927`。随机池现为 **12 个内部对手**：4 通用（v11-moe-u3660、v26-tactician-u660、v24-tactician-u930、r30-research-u060）+ 7 专精 + berserker-rule。
 - **线上验证**：8010 重启（新 PID 43600，错误日志为空）；`/api/selfplay` 的 12 个 `policyIds` 无 `policyErrors`，`failures=0`。
-- **仍在进行**：大参数 tactician v27（256×256，`sim/runs/round30-v27-tactician`，从 v26-u660 续训 300 轮，对手池 = v11 + v24 + r30-research + 7 专精 + v10-u3360，规则 25% + 随机 5%），完成后评估再决定是否入池。
+- **大参数 tactician v27**：`sim/runs/round30-v27-tactician`（256×256，从 v26-u660 续训 300 轮到 u960；对手池 = v11-moe-u3660 / v24-u930 / r30-research-u060 / 7 专精 / v10-u3360，均匀 + 狂战士规则 25% + 随机 5%）。最佳 **v27-tactician-u870 = 对规则 0.833 / 对随机 0.940 / 综合 0.8865**（v26 是 0.820 / 0.858 / 0.839）；池联赛 0.7408（8 对手：vs v26 0.9235、vs 三专精 0.92 左右、vs v11-moe 0.5465、vs v10 系列 0.54–0.60）；正面对战 vs v26 = **0.9235**。该局面（刺客+火球术 vs 牧师+沐浴神光）放技能 0.85，不再只会普攻。已用 `sim/runs/apply_v27_to_pool.py` 入池替换 `v26-tactician-u660`（manifest 备份 `manifest.json.bak-20261219-195011`），8010 重启 PID 39204，12 个 `policyIds`、`policyErrors` 为空。
+- **结论**：按“专精 → MoE 专家头 → 合并”路线重训的 **MoE v11 是当前池内最强（联赛 0.8528）**，大参数 tactician v27（0.8865 标准分、联赛 0.7408）紧随其后且与 v11 正面五五开（0.5465 vs 0.4535）。
 - **测试**：`node --test` 87 项通过；`pytest -q` 58 项通过。
 - 产物：`sim/runs/specialist-*-r30`、`sim/runs/moe-v11-expert-*`、`sim/runs/moe-v11-merged`、`sim/runs/pool-selection/specialists-20261219-192556.json`、`sim/runs/pool-selection/moe-v11-merged/latest.json`、`sim/runs/pool-selection/league/r30-v11-merged-summary.json`、`sim/runs/pool-selection/head-to-head/v11merged-vs-*.json`。
 
