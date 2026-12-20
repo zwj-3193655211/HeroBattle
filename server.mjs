@@ -71,8 +71,34 @@ const STATIC_FILES = {
   '/favicon.ico': path.join(ROOT_DIR, 'favicon.ico'),
 };
 
-// ─────────────── 内网穿透（cpolar）────────────────
-const DEFAULT_CPOLAR = 'D:\\tools\\cpolar\\cpolar.exe';
+// ─────────────── 内网穿透（cpolar，可选）────────────────
+// 查找顺序：--cpolar / CPOLAR_PATH 显式指定 → 项目内 tools/cpolar/ → 旧默认路径 → PATH。
+// 找不到时只提示安装方式，服务继续以局域网模式运行。
+const LEGACY_CPOLAR = 'D:\\tools\\cpolar\\cpolar.exe';
+const CPOLAR_BINARY = process.platform === 'win32' ? 'cpolar.exe' : 'cpolar';
+const PROJECT_CPOLAR = path.join(ROOT_DIR, 'tools', 'cpolar', CPOLAR_BINARY);
+
+export function resolveCpolarPath(explicit = null, options = {}) {
+  if (explicit) return explicit;
+  const binary = options.binary || CPOLAR_BINARY;
+  const candidates = options.candidates || [
+    PROJECT_CPOLAR,
+    LEGACY_CPOLAR,
+    ...(process.platform === 'win32'
+      ? ['C:\\Program Files\\cpolar\\cpolar.exe']
+      : ['/usr/local/bin/cpolar', '/usr/bin/cpolar']),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  const pathEnv = options.pathEnv ?? process.env.PATH ?? '';
+  for (const dir of pathEnv.split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, binary);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return options.fallback || PROJECT_CPOLAR;
+}
 
 /** 隧道状态：整个进程共享，供网页端读取 */
 const tunnel = {
@@ -1426,7 +1452,8 @@ function parseArgs(argv) {
   const args = {
     port: null,
     tunnel: true,
-    cpolar: DEFAULT_CPOLAR,
+    cpolar: null,
+    cpolarExplicit: false,
     selfplay: process.env.HEROBATTLE_SELFPLAY !== '0',
     selfplayInterval:
       Number.isFinite(envInterval) && envInterval >= 1000
@@ -1438,7 +1465,10 @@ function parseArgs(argv) {
     if (a === '--port' && argv[i + 1]) args.port = Number(argv[++i]);
     else if (a === '--no-tunnel') args.tunnel = false;
     else if (a === '--tunnel') args.tunnel = true;
-    else if (a === '--cpolar' && argv[i + 1]) args.cpolar = argv[++i];
+    else if (a === '--cpolar' && argv[i + 1]) {
+      args.cpolar = argv[++i];
+      args.cpolarExplicit = true;
+    }
     else if (a === '--no-selfplay') args.selfplay = false;
     else if (a === '--selfplay') args.selfplay = true;
     else if (a === '--selfplay-interval' && argv[i + 1]) {
@@ -1447,7 +1477,10 @@ function parseArgs(argv) {
   }
   if (args.port == null && process.env.PORT) args.port = Number(process.env.PORT);
   if (!args.port) args.port = 8000;
-  if (process.env.CPOLAR_PATH) args.cpolar = process.env.CPOLAR_PATH;
+  if (process.env.CPOLAR_PATH) {
+    args.cpolar = process.env.CPOLAR_PATH;
+    args.cpolarExplicit = true;
+  }
   return args;
 }
 
@@ -1511,16 +1544,19 @@ if (isMain) {
       console.log('');
       return;
     }
-    if (!fs.existsSync(args.cpolar)) {
-      console.log(`  🛜 未找到 cpolar：${args.cpolar}`);
-      console.log('     指定路径：node server.mjs --cpolar "D:\\tools\\cpolar\\cpolar.exe"');
-      console.log('     或关闭穿透：node server.mjs --no-tunnel');
+    const cpolarExe = resolveCpolarPath(args.cpolarExplicit ? args.cpolar : null);
+    if (!fs.existsSync(cpolarExe)) {
+      console.log(`  🛜 未找到 cpolar：${cpolarExe}`);
+      console.log('     内网穿透是可选的，不影响同一 Wi-Fi / 热点的局域网对战');
+      console.log('     安装（Windows，免管理员）：powershell -ExecutionPolicy Bypass -File .\\install-cpolar.ps1');
+      console.log('     或从 https://www.cpolar.com/download 下载后：node server.mjs --cpolar "C:\\path\\to\\cpolar.exe"');
+      console.log('     仅局域网运行：node server.mjs --no-tunnel');
       console.log('');
       return;
     }
 
-    console.log('  🛜 正在启动 cpolar 内网穿透…');
-    const { publicUrl, error } = await startCpolar(args.cpolar, port);
+    console.log(`  🛜 正在启动 cpolar 内网穿透…（${cpolarExe}）`);
+    const { publicUrl, error } = await startCpolar(cpolarExe, port);
     console.log('');
     if (publicUrl) {
       console.log('  🌐 公网地址：  ' + publicUrl);

@@ -31,6 +31,8 @@ node server.mjs
 🌐 公网地址：  https://xxxx.r43.cpolar.top
 ```
 
+> 上面最后两行只在房主已安装 cpolar 时出现；没安装会提示安装方式并只用局域网地址，详见下方「内网穿透（cpolar，可选，仅房主需要）」。
+
 1. 房主在电脑浏览器打开地址 → 输入名号 → **创建房间**（记下 4 位房间号）；单人可直接点「人机对战」开始，每次开局和重赛都会重新随机分配内部对手。
 2. 手机 / 另一台电脑：
    - **同一个 Wi-Fi 或手机热点** → 浏览器打开 `http://<电脑IP>:8000`，输入房间号加入；
@@ -41,6 +43,8 @@ node server.mjs
 
 > Windows 首次启动若弹出防火墙提示，请勾选「专用网络 + 公用网络」并允许，否则手机连不上。
 > 公共 Wi-Fi / 校园网可能开启 AP 隔离（设备间不能互访），用手机热点最稳。
+>
+> **联机方式怎么选？** 同一 Wi-Fi / 热点的局域网对战**不需要安装任何额外软件**；只有跨网络（4G / 异地）才需要**房主电脑**安装 cpolar 做内网穿透（加入房间的玩家不需要装）。cpolar 是可选项：没装时服务仍会正常启动，只是跳过穿透并提示安装方式。
 
 ### 命令行参数
 
@@ -48,19 +52,47 @@ node server.mjs
 |---|---|
 | `--port 9000` | 换一个监听端口（默认 8000） |
 | `--no-tunnel` | 不启动 cpolar 穿透，只用局域网 |
-| `--cpolar "D:\other\cpolar.exe"` | 指定 cpolar 可执行文件路径（默认 `D:\tools\cpolar\cpolar.exe`） |
+| `--cpolar "C:\path\to\cpolar.exe"` | 手动指定 cpolar 可执行文件；默认自动查找 `tools\cpolar\cpolar.exe` 与 PATH |
 | `--no-selfplay` | 关闭后台模型互搏（也可用 `HEROBATTLE_SELFPLAY=0`） |
 | `--selfplay-interval 60000` | 后台互搏间隔毫秒数（最小 1000） |
 
-也可用环境变量 `PORT`、`CPOLAR_PATH`、`HEROBATTLE_SELFPLAY_INTERVAL_MS`。
+也可用环境变量 `PORT`、`CPOLAR_PATH`、`HEROBATTLE_SELFPLAY_INTERVAL_MS`（`CPOLAR_PATH` 优先级最高）。
 
-### 关于自动穿透
+### 内网穿透（cpolar，可选，仅房主需要）
 
-- 房主服务会自动拉起 `cpolar http <端口>`，并从输出里解析出公网地址（优先 https）。
-- cpolar 的原始输出包含 authtoken 等敏感信息，程序**只在内存里解析地址，不会打印原始日志**。
-- 按 Ctrl+C 结束时一并关闭 cpolar 子进程（Windows 下用 taskkill 结束进程树）。
+**谁需要安装？** 只有房主电脑需要安装 cpolar；加入房间的玩家只要用浏览器打开链接，不需要装任何东西。同一 Wi-Fi / 手机热点下直接用局域网地址即可，**不需要 cpolar**；只有跨网络（4G / 异地）才需要公网穿透。
+
+**方式 A：一键脚本（Windows 64 位，免管理员）**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-cpolar.ps1
+```
+
+也可以双击 `install-cpolar.cmd`。脚本会从 cpolar 官网下载官方 zip 并解压到 `tools\cpolar\cpolar.exe`，不修改系统 PATH / 注册表。首次使用需要 cpolar 账号：到 <https://dashboard.cpolar.com> 免费注册并复制 authtoken，然后执行一次：
+
+```powershell
+& '.\tools\cpolar\cpolar.exe' authtoken <你的token>
+```
+
+（token 只保存在 cpolar 自己的配置里，不会写入本仓库。也可从 <https://www.cpolar.com/download> 手动下载官方安装包，安装后只要 `cpolar` 在 PATH 中即可被自动发现。）
+
+**方式 B：手动指定路径**
+
+```powershell
+node server.mjs --cpolar "C:\path\to\cpolar.exe"
+# 或设置环境变量
+$env:CPOLAR_PATH = "C:\path\to\cpolar.exe"
+```
+
+自动查找顺序：`--cpolar` / `CPOLAR_PATH` → 项目内 `tools\cpolar\cpolar.exe` → PATH → 旧默认路径 `D:\tools\cpolar\cpolar.exe`。
+
+**自动穿透行为**
+
+- 找到 cpolar 后自动拉起 `cpolar http <端口>`，并从输出里解析公网地址（优先 https）。
+- cpolar 原始输出包含 authtoken 等敏感信息，程序**只在内存里解析地址，不会打印原始日志**。
+- 没找到 cpolar 时：终端打印安装提示，服务继续以**局域网模式**运行；穿透失败同样不影响局域网对战。
+- 按 Ctrl+C 结束时一并关闭 cpolar 子进程（Windows 下用 taskkill 结束进程树）；`stop-background.ps1` 也会清理隧道。
 - cpolar 免费版每次启动的公网域名都会变，属于正常现象；需要固定域名请使用 cpolar 付费版或自建域名。
-- 穿透失败不会影响局域网对战，终端会给出提示并继续以局域网模式运行。
 
 ### 关闭后台进程
 
@@ -173,6 +205,7 @@ sim/
   selfplay_data.py  模型互搏 gzip 轨迹读取、标签/概率/终局胜负张量与统计
 tests/              node:test / pytest 自动化测试（规则 + 联机 + 人机 + 训练环境 + JS 推理）
 play.cmd            Windows 双击启动脚本（自动开房主 + 自动内网穿透）
+install-cpolar.ps1 / .cmd  可选：一键下载 cpolar 到 tools\cpolar\（仅跨网络联机时房主需要）
 stop.cmd            Windows 双击关闭脚本（关服务 + 训练 + 穿透）
 stop-background.ps1 关闭后台进程的脚本本体（支持 -DryRun / -Ports）
 HANDOFF.md          规则、接口与开发细节交接
@@ -218,7 +251,7 @@ main.py 等          旧版 Python 终端游戏（保留，可单机运行 pytho
 ## 运行测试
 
 ```powershell
-node --test                                              # 97 项（规则 / 联机 / 人机 / 前端 / 训练环境 / JS 推理）
+node --test                                              # 98 项（规则 / 联机 / 人机 / 前端 / 训练环境 / JS 推理 / cpolar 路径解析）
 & 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q        # 65 项（训练环境对拍 / 观测升级 / 多购买 / 数据读取）
 ```
 

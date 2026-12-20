@@ -7,7 +7,7 @@ import path from 'node:path';
 
 // 测试用临时存档目录，避免污染项目里的 data/
 process.env.HEROBATTLE_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'herobattle-test-'));
-const { createHeroServer } = await import('../server.mjs');
+const { createHeroServer, resolveCpolarPath } = await import('../server.mjs');
 
 async function startTestServer(t) {
   const server = createHeroServer();
@@ -35,6 +35,28 @@ function makeClient(base) {
   }
   return { post, state };
 }
+
+test('cpolar 路径解析：显式路径优先，其次候选目录与 PATH，找不到回退项目内路径', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herobattle-cpolar-'));
+  const exe = path.join(dir, 'cpolar.exe');
+  fs.writeFileSync(exe, '');
+  assert.equal(resolveCpolarPath('C:\\explicit\\cpolar.exe'), 'C:\\explicit\\cpolar.exe', '--cpolar / CPOLAR_PATH 显式指定优先');
+  assert.equal(
+    resolveCpolarPath(null, { candidates: [path.join(dir, 'none.exe'), exe], pathEnv: '' }),
+    exe,
+    '候选路径存在时自动发现',
+  );
+  assert.equal(
+    resolveCpolarPath(null, { binary: 'cpolar.exe', candidates: [], pathEnv: dir }),
+    exe,
+    'PATH 中存在 cpolar 时也能发现',
+  );
+  assert.equal(
+    resolveCpolarPath(null, { candidates: [path.join(dir, 'none.exe')], pathEnv: '', fallback: 'FALLBACK' }),
+    'FALLBACK',
+    '都找不到时回退到项目内默认安装位置',
+  );
+});
 
 test('完整流程：建房 → 加入 → 选将 → 买装备 → 对战至结算 → 再来一局 → 离开', async (t) => {
   const { base } = await startTestServer(t);

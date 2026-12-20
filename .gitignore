@@ -6,3 +6,5 @@ __pycache__/
 *.pyc
 sim/runs/
 sim/weights/*.pt
+# 本地安装的可选 cpolar 二进制
+tools/cpolar/
