@@ -71,7 +71,7 @@ export const SKILL_LIST = [
 export const EQUIPMENT_POOL = [
   { name: '匕首', attack_bonus: 10, health_bonus: 0, price: 120 },
   { name: '布甲', attack_bonus: 0, health_bonus: 120, price: 100 },
-  { name: '长剑', attack_bonus: 24, health_bonus: 0, price: 300 },
+  { name: '长剑', attack_bonus: 26, health_bonus: 0, price: 300 },
   { name: '铁甲', attack_bonus: 0, health_bonus: 600, price: 440 },
   // 刺客（120 攻，致命 ×1.1）持剑为 215 攻；再加一把匕首仍只有 226 攻，避免快速叠穿格挡。
   { name: '命运圣剑', attack_bonus: 75, health_bonus: 0, price: 700 },

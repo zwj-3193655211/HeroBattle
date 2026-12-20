@@ -289,7 +289,7 @@ test('装备购买：方案 B 价格、不限购、加属性并扣金币', () =>
   // 方案 B 数值核对
   const byName = Object.fromEntries(EQUIPMENT_POOL.map((e) => [e.name, e]));
   assert.deepEqual([byName['匕首'].attack_bonus, byName['匕首'].price], [10, 120]);
-  assert.deepEqual([byName['长剑'].attack_bonus, byName['长剑'].price], [24, 300]);
+  assert.deepEqual([byName['长剑'].attack_bonus, byName['长剑'].price], [26, 300]);
   assert.deepEqual([byName['巨斧'].attack_bonus, byName['巨斧'].price], [58, 560]);
   assert.deepEqual([byName['命运圣剑'].attack_bonus, byName['命运圣剑'].price], [75, 700]);
   assert.deepEqual([byName['布甲'].health_bonus, byName['布甲'].price], [120, 100]);
