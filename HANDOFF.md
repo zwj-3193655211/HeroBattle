@@ -155,6 +155,13 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 
 ## 4. 代码改动地图
 
+### 关闭后台进程：`stop-background.ps1` + `stop.cmd`（2026-12-20 新增）
+
+- `stop.cmd`（双击）→ 调用 `stop-background.ps1`。会关掉：监听指定端口的游戏服务（默认 8010，含它拉起的 cpolar 隧道）、训练/评估的 python 进程（按命令行里的 `sim\...py` 特征匹配，因为训练脚本都是相对仓库根启动的）、训练用的 node worker（`hb-env.mjs`）、仓库目录下启动的 node 进程。
+- 参数：`-DryRun`（只列不杀）、`-Ports 8010,8000`（换端口）。
+- **坑**：脚本文件必须存成 **UTF-8 with BOM**，否则 PowerShell 5.1 按 ANSI 读中文会花屏并报「字符串缺少终止符」。
+- 其它项目的进程（Tabbit、hermes、MCP 等）不受影响，已实测。
+
 ### `game.mjs`（核心规则，约 470 行）
 - 导出常量：`MAX_ROUNDS=30`、`START_GOLD=1000`、`ACTIONS`、`BASE_BLOCK=225`、`CRIT_CHANCE=0.3`、`CRIT_MULT=1.5`、`ATTACK_MIN_RATE=0.8`、`HEAL_ACTION=250`、`SKILL_COOLDOWN_CAP=5`、`TRAIT_PARAMS`、`HERO_TRAITS`、`HERO_POOL`（含 `trait_name/trait_desc`）、`SKILL_LIST`、`EQUIPMENT_POOL`、`ACTION_LABEL`、`RULES_TEXT`。
 - `Fighter`：`getAttack()` / `getBlockValue()` / `getFrenzyLayers()` / `getCritProfile()` / `getArcaneBonus()` / `getSkillCritChance()` / `getGraceBonus()` / `traitView()` / `toView()` / `buy(index)`（不限购）。

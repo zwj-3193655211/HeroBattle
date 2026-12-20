@@ -32,6 +32,23 @@ node server.mjs
 > Windows 首次启动若弹出防火墙提示，请勾选「专用网络 + 公用网络」并允许，否则手机连不上。
 > 公共 Wi-Fi / 校园网可能开启 AP 隔离（设备间不能互访），用手机热点最稳。
 
+### 关闭后台进程
+
+训练脚本和游戏服务都是后台跑的，想一次全关掉：
+
+```powershell
+# 双击 stop.cmd 即可，或在命令行执行：
+powershell -NoProfile -ExecutionPolicy Bypass -File .\stop-background.ps1
+
+# 只看会关掉哪些、不真杀：
+powershell -NoProfile -ExecutionPolicy Bypass -File .\stop-background.ps1 -DryRun
+
+# 关别的端口上的服务：
+powershell -NoProfile -ExecutionPolicy Bypass -File .\stop-background.ps1 -Ports 8010,8000
+```
+
+它会关掉：监听指定端口的游戏服务（含它拉起的 cpolar 隧道）、训练/评估的 python 进程、训练用的 node worker，以及仓库目录下启动的 node 进程。其它项目的进程不受影响。
+
 ### 命令行参数
 
 | 参数 | 说明 |
@@ -108,6 +125,8 @@ sim/
   selfplay_data.py  模型互搏 gzip 轨迹读取、标签/概率/终局胜负张量与统计
 tests/              node:test 自动化测试（规则 + 联机 + 人机 + 训练环境 + JS 推理）
 play.cmd            Windows 双击启动脚本（自动开房主 + 自动内网穿透）
+stop.cmd            Windows 双击关闭脚本（关服务 + 训练 + 穿透，见上文）
+stop-background.ps1 关闭后台进程的脚本本体（支持 -DryRun / -Ports）
 main.py 等         旧版 Python 终端游戏（保留，可单机运行 python main.py）
 ```
 
