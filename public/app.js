@@ -561,9 +561,10 @@ async function openReplay(id) {
     const m = data.match;
     const [a, b] = m.players || [];
     const side = (p, index) => {
-      const aiModel = index === 1 && m.mode === 'ai' ? m.aiModel : null;
+      const isAiSide = index === 1 && m.mode === 'ai';
+      const aiModel = isAiSide ? m.aiModel : null;
       const shownName = aiModel?.id ? aiModel.id : (p?.name || '—');
-      const model = aiModelText(m);
+      const model = isAiSide && aiModel?.id ? aiModelText(m) : '';
       return `
       <div class="rh-side ${p && p.result === 'win' ? 'win' : ''}">
         <b>${esc(shownName)}</b>

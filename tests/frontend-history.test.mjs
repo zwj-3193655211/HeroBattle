@@ -112,6 +112,60 @@ test('历史战绩：读取排行榜时显示内容与加载/失败状态，不�
   assert.match(historyList.innerHTML, /读取战绩失败/);
 });
 
+test('复盘页：AI 对手直接显示模型型号，人类一侧不出现「AI 模型」徽章', async () => {
+  const source = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const elements = new Map();
+  for (const selector of ['#replay-head', '#replay-log', '#result-overlay']) {
+    elements.set(selector, makeElement());
+  }
+  const context = vm.createContext({
+    console,
+    document: {
+      addEventListener() {},
+      querySelector(selector) {
+        return elements.get(selector) || null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+    },
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        match: {
+          id: 'match-replay',
+          time: '2026-12-20 23:18:44',
+          room: '9038',
+          rounds: 21,
+          mode: 'ai',
+          aiModel: { id: 'berserker-rule', label: '狂战士规则', update: null, temperature: 0 },
+          result: { reason: 'berserker-rule（狂战士） 击败了 jevon（狂战士）' },
+          players: [
+            { name: 'jevon', hero: { name: '狂战士', skill: { name: '沐浴神光' }, attack_power: 180, gold: 0 }, finalHp: 1449, result: 'lose' },
+            { name: 'berserker-rule', hero: { name: '狂战士', skill: { name: '沐浴神光' }, attack_power: 148, gold: 0 }, finalHp: 0, result: 'win' },
+          ],
+          log: [],
+        },
+      }),
+    }),
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    window: { scrollTo() {} },
+  });
+  vm.runInContext(source, context);
+
+  await vm.runInContext("openReplay('match-replay')", context);
+  const head = elements.get('#replay-head').innerHTML;
+  assert.match(head, /<b>jevon<\/b>/, '人类一侧显示玩家名');
+  assert.match(head, /<b>berserker-rule<\/b>/, 'AI 一侧显示模型型号');
+  assert.ok(!head.includes('AI 模型'), '型号已作为名称展示，不再重复渲染 AI 模型徽章');
+  assert.ok(!head.includes('未知对手'));
+});
+
 test('历史战绩：从复盘返回时切回战绩列表并重新加载数据', async () => {
   const source = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const historyList = makeElement();
