@@ -762,7 +762,7 @@ export function createHeroServer(options = {}) {
     p0.submittedAction = null;
     p1.submittedAction = null;
 
-    const verdict = judgeRound(p0.hero, p1.hero, roundNo);
+    const verdict = judgeRound(p0.hero, p1.hero, roundNo, [battleLogActor(p0), battleLogActor(p1)]);
     finishTrainingRound(room, actions, events, verdict);
     if (verdict) {
       const winnerId = verdict.winner === 'a' ? p0.id : verdict.winner === 'b' ? p1.id : null;

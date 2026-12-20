@@ -295,7 +295,7 @@ test('装备购买：方案 B 价格、不限购、加属性并扣金币', () =>
   assert.deepEqual([byName['布甲'].health_bonus, byName['布甲'].price], [120, 100]);
   assert.deepEqual([byName['铁甲'].health_bonus, byName['铁甲'].price], [600, 440]);
   assert.deepEqual([byName['板甲'].health_bonus, byName['板甲'].price], [1200, 800]);
-  assert.deepEqual([byName['泰坦之心'].health_bonus, byName['泰坦之心'].price], [3000, 1100]);
+  assert.deepEqual([byName['泰坦之心'].health_bonus, byName['泰坦之心'].price], [2400, 1100]);
   assert.deepEqual([byName['荆棘护盾'].attack_bonus, byName['荆棘护盾'].health_bonus, byName['荆棘护盾'].price], [80, 1600, 1100]);
 });
 
@@ -367,6 +367,20 @@ test('胜负判定：击杀 / 同归于尽 / 30 回合按血量百分比 / 平�
   d.health = 2000; // 2000 / 2000 = 100%
   v = judgeRound(c, d, MAX_ROUNDS);
   assert.deepEqual([v.type, v.winner], ['win', 'a']);
+
+  // 双方英雄同名时，传入座位称呼（玩家名/模型型号 + 英雄名）避免播报歧义
+  const x = make('狂战士', 1000, 100);
+  const y = make('狂战士', 1000, 100);
+  x.health = 600;
+  y.health = 500;
+  v = judgeRound(x, y, MAX_ROUNDS, ['jevon（狂战士）', 'research-v3-u360（狂战士）']);
+  assert.deepEqual([v.type, v.winner], ['win', 'a']);
+  assert.equal(v.reason, `${MAX_ROUNDS} 回合结束，jevon（狂战士） 以血量比例优势获胜`);
+  x.health = 0;
+  v = judgeRound(x, y, 5, ['jevon（狂战士）', 'research-v3-u360（狂战士）']);
+  assert.deepEqual([v.type, v.winner], ['win', 'b']);
+  assert.equal(v.reason, 'research-v3-u360（狂战士） 击败了 jevon（狂战士）');
+  assert.equal(judgeRound(x, y, 5).reason, '狂战士 击败了 狂战士', '未传 labels 时保持旧文案');
 });
 
 test('createFighter 校验下标与基础数据', () => {
@@ -771,10 +785,10 @@ test('狂怒：受伤累计、回血与买装不掉层，技能伤害也计入',
   assert.equal(f.healthLost, 200);
   assert.equal(f.getFrenzyLayers(), 1);
 
-  // 买泰坦之心 +3000 生命：当前生命继续提高，永久层数不变
+  // 买泰坦之心 +2400 生命：当前生命继续提高，永久层数不变
   f.gold = 1100;
   assert.equal(f.buy(6).ok, true);
-  assert.equal(f.health, 4150);
+  assert.equal(f.health, 3550);
   assert.equal(f.healthLost, 200);
   assert.equal(f.getFrenzyLayers(), 1);
 
@@ -782,7 +796,7 @@ test('狂怒：受伤累计、回血与买装不掉层，技能伤害也计入',
   f.currentAction = 'pray';
   b.currentAction = 'skill';
   resolveRoundDetailed(f, b, seqRng([]));
-  assert.equal(f.health, 4150 - 160);
+  assert.equal(f.health, 3550 - 160);
   assert.equal(f.healthLost, 360);
   assert.equal(f.getFrenzyLayers(), 3);
 });

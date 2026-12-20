@@ -75,6 +75,94 @@ function aiModelForMatch(record) {
   return compactAiModel(record.aiModel) || loadHumanTrainingIndex().get(record.id)?.model || null;
 }
 
+/** 对局进行中隐藏型号用的占位名；历史/复盘展示时替换为真实模型型号。 */
+const UNIFIED_AI_NAME = 'AI·未知对手';
+
+function aiActorNames(record, model) {
+  return {
+    from: record?.players?.[1]?.name || UNIFIED_AI_NAME,
+    to: model?.id || 'AI',
+  };
+}
+
+function replaceAiActor(text, from, to) {
+  if (typeof text !== 'string' || !text || !from || from === to) return text;
+  return text.split(from).join(to);
+}
+
+function legacyWinnerIndex(record, players) {
+  const winnerId = record?.result?.winnerId;
+  if (winnerId !== undefined && winnerId !== null) {
+    const idx = players.findIndex((p) => p?.id === winnerId);
+    if (idx >= 0) return idx;
+  }
+  return -1;
+}
+
+/**
+ * 旧版胜负原因只写英雄名（如「30 回合结束，狂战士 以血量比例优势获胜」
+ * 或「狂战士 击败了 狂战士」），双方同名英雄时无法区分。展示时按座位称呼
+ * （玩家名 / AI 模型型号 + 英雄名）重写；新格式已带称呼（含括号）不会命中。
+ */
+function upgradeLegacyReason(record, players, reason) {
+  if (typeof reason !== 'string' || !Array.isArray(players) || players.length < 2) return reason;
+  const heroNames = players.map((p) => p?.hero?.name);
+  if (heroNames.some((name) => !name)) return reason;
+  const labelOf = (index) => `${players[index].name}（${heroNames[index]}）`;
+  let match = reason.match(/^(\d+) 回合结束，(.+) 以血量比例优势获胜$/);
+  if (match) {
+    const heroName = match[2];
+    const sameHero = heroNames[0] === heroName && heroNames[1] === heroName;
+    let index = heroNames[0] === heroName ? 0 : (heroNames[1] === heroName ? 1 : -1);
+    if (index >= 0 && sameHero) index = legacyWinnerIndex(record, players);
+    if (index >= 0) {
+      return `${match[1]} 回合结束，${labelOf(index)} 以血量比例优势获胜`;
+    }
+  }
+  match = reason.match(/^(.+) 击败了 (.+)$/);
+  if (match) {
+    const left = match[1];
+    const right = match[2];
+    const sameHero = heroNames[0] === heroNames[1];
+    let winIndex = -1;
+    if (left === heroNames[1] && right === heroNames[0]) winIndex = 1;
+    else if (left === heroNames[0] && right === heroNames[1]) winIndex = 0;
+    if (winIndex >= 0) {
+      if (sameHero) winIndex = legacyWinnerIndex(record, players);
+      if (winIndex >= 0) {
+        return `${labelOf(winIndex)} 击败了 ${labelOf(1 - winIndex)}`;
+      }
+    }
+  }
+  return reason;
+}
+
+/** 历史/复盘呈现：AI 对手（1 号座位）显示模型型号；旧版同名英雄胜负原因补全称呼。 */
+function presentRecord(record, model) {
+  if (!record) return record;
+  const isAi = record.mode === 'ai';
+  let players = record.players;
+  let result = record.result;
+  if (isAi) {
+    const { from, to } = aiActorNames(record, model);
+    if (Array.isArray(record.players)) {
+      players = record.players.map((p, index) => (index === 1 ? { ...p, name: to } : p));
+    }
+    if (result) {
+      result = {
+        ...result,
+        winnerName: replaceAiActor(result.winnerName, from, to),
+        reason: replaceAiActor(result.reason, from, to),
+      };
+    }
+  }
+  if (result && typeof result.reason === 'string') {
+    const reason = upgradeLegacyReason(record, players, result.reason);
+    if (reason !== result.reason) result = { ...result, reason };
+  }
+  return { ...record, players, result };
+}
+
 function purchaseLineFor(record, purchase) {
   const player = record.players?.[purchase.seat];
   const actor = player?.hero?.name
@@ -275,38 +363,50 @@ export function appendSelfplayTraining(record) {
 /** 战绩摘要列表（不含完整战报，避免响应过大） */
 export function listMatches(limit = 50) {
   const n = Math.max(1, Math.min(Number(limit) || 50, MAX_RECORDS));
-  return loadHistory().slice(0, n).map((m) => ({
-    id: m.id,
-    ts: m.ts,
-    time: m.time,
-    room: m.room,
-    rounds: m.rounds,
-    reason: m.result?.reason || '',
-    type: m.result?.type,
-    mode: m.mode || 'pvp',
-    duel: m.duel === true || m.mode === 'duel',
-    aiModel: aiModelForMatch(m),
-    players: (m.players || []).map((p) => ({
-      name: p.name,
-      hero: p.hero?.name || '—',
-      skill: p.hero?.skill?.name || '—',
-      result: p.result,
-      finalHp: p.finalHp,
-      attack: p.hero?.attack_power ?? 0,
-      gold: p.gold ?? 0,
-    })),
-  }));
+  return loadHistory().slice(0, n).map((m) => {
+    const model = aiModelForMatch(m);
+    const shown = presentRecord(m, model);
+    return {
+      id: m.id,
+      ts: m.ts,
+      time: m.time,
+      room: m.room,
+      rounds: m.rounds,
+      reason: shown.result?.reason || '',
+      type: m.result?.type,
+      mode: m.mode || 'pvp',
+      duel: m.duel === true || m.mode === 'duel',
+      aiModel: model,
+      players: (shown.players || []).map((p) => ({
+        name: p.name,
+        hero: p.hero?.name || '—',
+        skill: p.hero?.skill?.name || '—',
+        result: p.result,
+        finalHp: p.finalHp,
+        attack: p.hero?.attack_power ?? 0,
+        gold: p.gold ?? 0,
+      })),
+    };
+  });
 }
 
 /** 完整记录（含逐回合战报），用于复盘 */
 export function getMatch(id) {
   const record = loadHistory().find((m) => m.id === id);
   if (!record) return null;
+  const model = aiModelForMatch(record);
   const entry = loadHumanTrainingIndex().get(record.id);
+  const shown = presentRecord(record, model);
+  const names = record.mode === 'ai' ? aiActorNames(record, model) : null;
+  const log = enrichReplayLog(record, entry).map((block) => {
+    if (!names || !Array.isArray(block.lines)) return block;
+    const lines = block.lines.map((line) => replaceAiActor(line, names.from, names.to));
+    return lines.some((line, index) => line !== block.lines[index]) ? { ...block, lines } : block;
+  });
   return {
-    ...record,
-    aiModel: aiModelForMatch(record),
-    log: enrichReplayLog(record, entry),
+    ...shown,
+    aiModel: model,
+    log,
   };
 }
 

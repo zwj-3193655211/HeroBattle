@@ -370,9 +370,13 @@ test('统一人机对局进行中隐藏模型，结束后历史记录保存真�
   assert.equal(history.match.aiModel.id, record.policy.id);
   assert.equal(history.match.aiModel.label, record.policy.label);
   assert.equal(history.match.aiModel.update, record.policy.update);
+  assert.equal(history.match.players[1].name, record.policy.id, '复盘里 AI 对手显示模型型号');
+  assert.ok(!JSON.stringify(history.match.log).includes('AI·未知对手'), '复盘日志不出现未知对手');
+  assert.ok(!String(history.match.result.reason).includes('AI·未知对手'), '胜负原因不出现未知对手');
   const list = await (await fetch(`${base}/api/history`)).json();
   const summary = list.list.find((item) => item.id === record.id);
   assert.equal(summary.aiModel.id, record.policy.id);
+  assert.equal(summary.players[1].name, record.policy.id, '历史列表里 AI 对手显示模型型号');
 });
 
 test('旧版统一人机历史可从真人素材回填模型型号', async (t) => {
@@ -440,17 +444,80 @@ test('旧版统一人机历史可从真人素材回填模型型号', async (t) =
     update: 1120,
     temperature: 1,
   });
+  assert.equal(summary.players[1].name, 'counter', '历史列表 AI 名称替换为回填的模型型号');
   const detail = await (await fetch(`${base}/api/history/${id}`)).json();
   assert.equal(detail.match.aiModel.id, 'counter');
+  assert.equal(detail.match.players[1].name, 'counter');
   assert.deepEqual(detail.match.log[0].lines.slice(0, 2), [
     '🛒 玩家（战士） 购买了「巨斧」',
     '🛒 玩家（战士） 购买了「匕首」',
   ], '旧复盘可从真人素材回填己方购买');
   const legacyRound = detail.match.log[1].lines.join('\n');
-  assert.equal(detail.match.log[1].lines[0], '🛒 AI·未知对手（战士） 购买了「铁甲」');
-  assert.match(legacyRound, /玩家（战士） 攻击 AI·未知对手（战士）/);
-  assert.match(legacyRound, /AI·未知对手（战士） 格挡了 225 点/);
+  assert.equal(detail.match.log[1].lines[0], '🛒 counter（战士） 购买了「铁甲」');
+  assert.match(legacyRound, /玩家（战士） 攻击 counter（战士）/);
+  assert.match(legacyRound, /counter（战士） 格挡了 225 点/);
   assert.match(legacyRound, /叠至 1\/10 层，后续穿透率 15% → 16%/);
+  assert.ok(!legacyRound.includes('AI·未知对手'), '旧复盘日志也替换为模型型号');
+});
+
+test('复盘展示：旧版同名英雄胜负原因按座位称呼重写，AI 对手显示模型型号', async (t) => {
+  const { base } = await startTestServer(t);
+  const stamp = Date.now();
+  const id = `legacy-reason-${stamp}`;
+  appendMatch({
+    id,
+    ts: stamp,
+    time: '2026-12-20 22:39:40',
+    room: '8365',
+    rounds: 30,
+    result: {
+      type: 'win',
+      winnerId: 1,
+      winnerName: 'AI·未知对手',
+      reason: '30 回合结束，狂战士 以血量比例优势获胜',
+    },
+    players: [
+      { id: 0, name: 'jevon', hero: { name: '狂战士', skill: { name: '沐浴神光' }, attack_power: 148, gold: 0 }, finalHp: 1738, result: 'lose' },
+      { id: 1, name: 'AI·未知对手', hero: { name: '狂战士', skill: { name: '旋风斩' }, attack_power: 90, gold: 0 }, finalHp: 2358, result: 'win' },
+    ],
+    mode: 'ai',
+    difficulty: 'unified',
+    aiModel: { id: 'specialist-berserker-v8-u1840', label: '狂战士专精', update: 1840, temperature: 1 },
+    log: [
+      { round: 0, lines: ['⚔️ 战斗开始：jevon（狂战士 · 沐浴神光） 对阵 AI·未知对手（狂战士 · 旋风斩）'], events: [] },
+      { round: 30, lines: ['🗡️ AI·未知对手（狂战士） 攻击 jevon（狂战士）'], events: [] },
+    ],
+  });
+  const pvpId = `legacy-pvp-reason-${stamp}`;
+  appendMatch({
+    id: pvpId,
+    ts: stamp + 1,
+    time: '2026-12-20 22:40:00',
+    room: '8366',
+    rounds: 8,
+    result: { type: 'win', winnerId: 0, winnerName: '甲', reason: '狂战士 击败了 狂战士' },
+    players: [
+      { id: 0, name: '甲', hero: { name: '狂战士', skill: { name: '沐浴神光' } }, finalHp: 300, result: 'win' },
+      { id: 1, name: '乙', hero: { name: '狂战士', skill: { name: '旋风斩' } }, finalHp: 0, result: 'lose' },
+    ],
+    mode: 'pvp',
+    log: [],
+  });
+
+  const list = await (await fetch(`${base}/api/history`)).json();
+  const summary = list.list.find((item) => item.id === id);
+  const expectedAiReason = '30 回合结束，specialist-berserker-v8-u1840（狂战士） 以血量比例优势获胜';
+  assert.equal(summary.reason, expectedAiReason);
+  assert.equal(summary.players[1].name, 'specialist-berserker-v8-u1840');
+  const pvpSummary = list.list.find((item) => item.id === pvpId);
+  assert.equal(pvpSummary.reason, '甲（狂战士） 击败了 乙（狂战士）');
+
+  const detail = await (await fetch(`${base}/api/history/${id}`)).json();
+  assert.equal(detail.match.result.reason, expectedAiReason);
+  assert.equal(detail.match.players[1].name, 'specialist-berserker-v8-u1840');
+  const blob = JSON.stringify(detail.match);
+  assert.ok(!blob.includes('AI·未知对手'), '旧记录复盘也不出现未知对手');
+  assert.match(detail.match.log[0].lines[0], /specialist-berserker-v8-u1840（狂战士 · 旋风斩）/);
 });
 
 test('人机决斗模式：公开 AI 英雄与技能但隐藏当前状态，AI 仍读取完整信息，结算后保留决斗标记', async (t) => {

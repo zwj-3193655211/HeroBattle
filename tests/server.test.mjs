@@ -333,7 +333,10 @@ test('决斗模式：公开对手所选英雄与技能，使用技能时战报�
   s0 = await state(c.room, c.token);
   const cRound1 = s0.body.state.log.find((block) => block.round === 1);
   assert.match(cRound1.lines.join('\n'), /你【技能「火球术」】｜对手【格挡】/, '行动栏标出所放技能');
-  assert.ok(cRound1.lines.some((line) => line.includes('你 使用技能「火球术」，对 对手 造成 160 点伤害')));
+  assert.ok(
+    cRound1.lines.some((line) => /你 使用技能「火球术」，对 对手 造成 (160|240) 点伤害/.test(line)),
+    '火球术基础 160 ；法师技能暴击（20%）时为 240',
+  );
   assert.equal(cRound1.events.find((ev) => ev.type === 'skill').skill, '火球术');
 
   // 第 2 回合：甲格挡，乙放沐浴神光

@@ -77,7 +77,7 @@ export const EQUIPMENT_POOL = [
   { name: '命运圣剑', attack_bonus: 75, health_bonus: 0, price: 700 },
   // 巨斧 560 + 铁甲 440 = 1000，正好可用初始金币组成一攻一血。
   { name: '巨斧', attack_bonus: 58, health_bonus: 0, price: 560 },
-  { name: '泰坦之心', attack_bonus: 0, health_bonus: 3000, price: 1100 },
+  { name: '泰坦之心', attack_bonus: 0, health_bonus: 2400, price: 1100 },
   { name: '荆棘护盾', attack_bonus: 80, health_bonus: 1600, price: 1100 },
   { name: '板甲', attack_bonus: 0, health_bonus: 1200, price: 800 },
 ];
@@ -715,24 +715,29 @@ export function resolveRound(a, b, rng = Math.random) {
 
 /**
  * 判定胜负；未结束返回 null。
+ * labels 可选 [座位0称呼, 座位1称呼]（与 resolveRoundDetailed 一致，通常为「玩家名（英雄）」），
+ * 这样双方英雄同名时播报不会混淆「狂战士 击败了 狂战士」。
  * 返回 { type: 'win' | 'draw' | 'mutual', winner?: 'a' | 'b', reason: string }
  */
-export function judgeRound(a, b, round) {
+export function judgeRound(a, b, round, labels = []) {
+  const labelOf = (fighter, seat) => labels?.[seat] || fighter.name;
+  const aLabel = labelOf(a, 0);
+  const bLabel = labelOf(b, 1);
   const aDead = a.health <= 0;
   const bDead = b.health <= 0;
   if (aDead && bDead) {
     return { type: 'mutual', reason: '双方同归于尽，玉石俱焚' };
   }
-  if (aDead) return { type: 'win', winner: 'b', reason: `${b.name} 击败了 ${a.name}` };
-  if (bDead) return { type: 'win', winner: 'a', reason: `${a.name} 击败了 ${b.name}` };
+  if (aDead) return { type: 'win', winner: 'b', reason: `${bLabel} 击败了 ${aLabel}` };
+  if (bDead) return { type: 'win', winner: 'a', reason: `${aLabel} 击败了 ${bLabel}` };
   if (round >= MAX_ROUNDS) {
     const ra = Math.max(0, a.health) / Math.max(1, a.initialHealth);
     const rb = Math.max(0, b.health) / Math.max(1, b.initialHealth);
     if (ra > rb + 1e-9) {
-      return { type: 'win', winner: 'a', reason: `${MAX_ROUNDS} 回合结束，${a.name} 以血量比例优势获胜` };
+      return { type: 'win', winner: 'a', reason: `${MAX_ROUNDS} 回合结束，${aLabel} 以血量比例优势获胜` };
     }
     if (rb > ra + 1e-9) {
-      return { type: 'win', winner: 'b', reason: `${MAX_ROUNDS} 回合结束，${b.name} 以血量比例优势获胜` };
+      return { type: 'win', winner: 'b', reason: `${MAX_ROUNDS} 回合结束，${bLabel} 以血量比例优势获胜` };
     }
     return { type: 'draw', reason: `${MAX_ROUNDS} 回合结束，双方血量比例相同，平局` };
   }

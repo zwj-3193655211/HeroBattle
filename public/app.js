@@ -561,12 +561,14 @@ async function openReplay(id) {
     const m = data.match;
     const [a, b] = m.players || [];
     const side = (p, index) => {
-      const model = index === 1 ? aiModelText(m) : '';
+      const aiModel = index === 1 && m.mode === 'ai' ? m.aiModel : null;
+      const shownName = aiModel?.id ? aiModel.id : (p?.name || '—');
+      const model = aiModelText(m);
       return `
       <div class="rh-side ${p && p.result === 'win' ? 'win' : ''}">
-        <b>${esc(p?.name || '—')}</b>
+        <b>${esc(shownName)}</b>
         <span>${esc(pHeroName(p))} · ${esc(pSkillName(p))}</span>
-        ${model ? `<div class="rh-model"><span>AI 模型</span><b>${esc(model)}</b></div>` : ''}
+        ${model && shownName !== aiModel?.id ? `<div class="rh-model"><span>AI 模型</span><b>${esc(model)}</b></div>` : ''}
         <small>剩余 HP ${pHp(p)} · 攻击 ${pAttack(p)} · 金币 ${pGold(p)}</small>
       </div>`;
     };
