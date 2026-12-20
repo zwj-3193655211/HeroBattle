@@ -69,7 +69,7 @@ test('hb-env：双座位同时选动作同时结算；格挡成功触发格挡�
   assert.equal(out.done, false);
   assert.equal(out.round, 1);
   assert.equal(out.nextRound, 2);
-  // 圣骑士 80 攻，伤害 64~80、暴击最多 120 < 245，必定被完全格挡；战士随后格挡反击
+  // 圣骑士 85 攻，伤害 68~85、暴击最多 128 < 245，必定被完全格挡；战士随后格挡反击
   const outcomes = out.events.map((e) => e.outcome || e.type);
   assert.ok(outcomes.includes('fullBlock'));
   assert.ok(outcomes.includes('counter'));
@@ -79,7 +79,11 @@ test('hb-env：双座位同时选动作同时结算；格挡成功触发格挡�
   assert.equal(warrior.blockValue, 250, '格挡值 245 → 250');
   assert.equal(warrior.health, 1300, '完全格挡者不掉血');
   assert.ok(out.observation.seats[1].self.health < 1200, '圣骑士吃到了格挡反击伤害');
-  assert.equal(out.observation.seats[1].self.traitStacks, 0, '被格挡不会触发圣骑士守护');
+  // 圣骑士是被反击方：反击暴击命中他时按「受到命中暴击」叠加守护
+  const counter = out.events.find((e) => e.outcome === 'counter');
+  assert.equal(counter.crit, true, '战士的格挡反击暴击');
+  assert.equal(out.observation.seats[1].self.traitStacks, 1, '被暴击的格挡反击命中，触发圣骑士守护');
+  assert.equal(out.observation.seats[1].self.guardBlessed, true, '并获得一次庇佑');
   assert.deepEqual(out.observation.seats, env.observation().seats);
 });
 
@@ -98,7 +102,7 @@ test('hb-env：非法动作与买不起的装备会先整体校验并拒绝，�
   // 合法：买两把匕首（不限购）+ 放技能
   const out = env.step([{ action: 'skill', buys: [0, 0] }, 'block']);
   const mage = out.observation.seats[0].self;
-  assert.equal(mage.gold, 1000 - 130 * 2);
+  assert.equal(mage.gold, 1000 - 120 * 2);
   assert.equal(mage.rawAttackPower, 120 + 20);
   assert.equal(mage.coolDown, 1, '火球术冷却 2，回合末 -1 → 1');
   assert.deepEqual(out.observation.seats[0].actionMask, [1, 0, 1, 1, 1], '冷却中技能被遮罩');

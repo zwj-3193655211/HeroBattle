@@ -50,7 +50,7 @@ class Hero:
             return False
         else:
             self.current_action = 'skill'
-            self.cool_down = self.skill.cool_down + self.num
+            self.cool_down = min(5, self.skill.cool_down + self.num)
             self.num += 1
             return True
 
@@ -372,7 +372,7 @@ def show_rules():
     冰爆: 造成100点伤害，冷却1回合
     旋风斩: 造成180伤害，冷却4回合
     沐浴神光: 不造成伤害，回复250血量，冷却3回合，可以打断敌人
-    注：技能每使用一次冷却时间+1''')
+    注：技能每使用一次冷却时间+1（冷却上限 5 回合）''')
     print("8. 30回合时未决胜负，将按照血量优胜")
     print("══════════════")
 
@@ -430,13 +430,13 @@ def start_game(player_name):
         Skill("沐浴神光", 0, 3)
     ]
     hero_pool = [
-        {"name": "圣骑士", "health": 1200, "attack_power": 80},
+        {"name": "圣骑士", "health": 1200, "attack_power": 85},
         {"name": "游侠", "health": 1000, "attack_power": 100},
         {"name": "法师", "health": 900, "attack_power": 120},
         {"name": "狂战士", "health": 1100, "attack_power": 90},
         {"name": "牧师", "health": 1050, "attack_power": 95},
         {"name": "刺客", "health": 950, "attack_power": 130},
-        {"name": "战士", "health": 1300, "attack_power": 70}
+        {"name": "战士", "health": 1300, "attack_power": 80}
     ]
     print("════ 选择你的英雄 ════")
     for i, hero_info in enumerate(hero_pool):
@@ -483,7 +483,7 @@ def start_game(player_name):
         for hero in [hero1, hero2]:
             if hero.current_action == 'attack':
                 damage = random.randint(hero.attack_power - 30, hero.attack_power)
-                if random.random() < 0.2:
+                if random.random() < 0.3:
                     damage *= 2
                     print(f"⚡{hero.name} 触发暴击！")
                 if hero.enemy.is_blocking:

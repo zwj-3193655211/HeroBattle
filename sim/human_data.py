@@ -25,8 +25,9 @@ from sim.observation_schema import FEATURE_SIZE, upgrade_observation
 CURRENT_HEAL_SKILL = {
     "沐浴神光": 220.0,
 }
+CURRENT_BASE_CRIT_CHANCE = 0.3
 CURRENT_FRENZY_CHANCE_STEP = 0.02
-CURRENT_FRENZY_MULT_STEP = 0.08
+CURRENT_FRENZY_MULT_STEP = 0.04
 CURRENT_GRAZE_BASE = 20
 CURRENT_GRAZE_STEP = 3
 CURRENT_GRAZE_ATTACK_STEP = 3
@@ -85,7 +86,7 @@ def normalize_features(
             lost = max(0.0, float(fighter.get("healthLost", 0.0)))
             layers = min(20, int(math.floor((lost / initial) * 10.0 + 1e-9)))
             arr[offset + 11] = layers / 20.0
-            arr[offset + 9] = 0.2 + CURRENT_FRENZY_CHANCE_STEP * layers
+            arr[offset + 9] = CURRENT_BASE_CRIT_CHANCE + CURRENT_FRENZY_CHANCE_STEP * layers
             arr[offset + 10] = (
                 1.5 + CURRENT_FRENZY_MULT_STEP * layers
             ) / 2.0

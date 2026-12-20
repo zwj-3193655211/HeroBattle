@@ -81,13 +81,13 @@ test('完整流程：建房 → 加入 → 选将 → 买装备 → 对战至结
   assert.equal(s0.body.state.opponent.hero.name, '战士');
   assert.ok(s0.body.state.log.length >= 1);
 
-  // 买装备：匕首 130 → 金币 870；刺客「致命」攻击 ×1.1：(120+10)×1.1 = 143
+  // 买装备：匕首 120 → 金币 880；刺客「致命」攻击 ×1.1：(120+10)×1.1 = 143
   const buy = await post('/api/buy', { room: c.room, token: c.token, index: 0 });
   assert.equal(buy.ok, true);
   const buyFail = await post('/api/buy', { room: c.room, token: c.token, index: 6 });
   assert.equal(buyFail.ok, false, '泰坦之心 1100 买不起');
   s0 = await state(c.room, c.token);
-  assert.equal(s0.body.state.you.hero.gold, 870);
+  assert.equal(s0.body.state.you.hero.gold, 880);
   assert.equal(s0.body.state.you.hero.attack_power, 143);
   assert.equal(s0.body.state.you.hero.trait.id, 'deadly');
   assert.equal(s0.body.state.you.hero.initial_health, 950);
@@ -117,7 +117,10 @@ test('完整流程：建房 → 加入 → 选将 → 买装备 → 对战至结
   assert.equal(blk.lines[0], '🛒 房主（刺客） 购买了「匕首」');
   assert.deepEqual(blk.notes, [{ actor: 0, line: '🛒 房主（刺客） 购买了「匕首」' }]);
   assert.deepEqual(blk.events, [
-    { type: 'skill', actor: 0, target: 1, skill: '火球术', damage: 160 },
+    {
+      type: 'skill', actor: 0, target: 1, skill: '火球术', damage: 160,
+      crit: false, critMult: 1, superEffective: false, guardBlessed: false,
+    },
     { type: 'block', actor: 1 },
   ]);
   s1 = await state(c.room, j.token);
@@ -218,12 +221,12 @@ test('决斗模式：进行中隐藏对手当前状态，但保留行动与伤�
   assert.equal((await post('/api/buy', { room: c.room, token: c.token, index: 0 })).ok, true);
   s0 = await state(c.room, c.token);
   s1 = await state(c.room, j.token);
-  assert.equal(s0.body.state.you.hero.gold, 870);
+  assert.equal(s0.body.state.you.hero.gold, 880);
   assert.equal(s0.body.state.you.hero.attack_power, 143);
   assert.deepEqual(s0.body.state.logNotes, ['🛒 甲（刺客） 购买了「匕首」']);
   assert.equal(s1.body.state.opponent.hero, null);
   assert.deepEqual(s1.body.state.logNotes, [], '决斗中对手看不到购买记录');
-  assert.doesNotMatch(JSON.stringify(s1.body.state), /870|143/);
+  assert.doesNotMatch(JSON.stringify(s1.body.state), /880|143/);
 
   // 打一回合后，对手状态仍隐藏，但行动、格挡和伤害结果照常可见
   assert.equal((await post('/api/action', { room: c.room, token: c.token, action: 'attack' })).ok, true);

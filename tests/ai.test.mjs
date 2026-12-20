@@ -90,10 +90,12 @@ test('AI：JS 推理与 Python checkpoint 在同一局面下数值一致', () =>
   const out = policyLogits(loadAiPolicy('hard'), obs.seats[0].features);
   // 基准值由 sim/runs/ppo-robust-v16/ckpt_1125.pt 在同一 39 维特征上前向得到
   // （30 回合规则：round_norm = 1/30）。
-  assert.ok(Math.abs(out.action[1] - 2.919363258334239) < 2e-5);
-  assert.ok(Math.abs(out.action[2] - (-2.2252783736926234)) < 2e-5);
-  assert.ok(Math.abs(out.buy[4] - 2.6898242983663483) < 2e-5);
-  assert.ok(Math.abs(out.value - 0.4118949630298922) < 2e-5);
+  // 2026-12-20 英雄补强规则后基础暴击率 20% → 30%，第 9 / 28 维（自身与对手暴击率）变化，
+  // 基准值由 sim/runs/regen_ai_baseline.py 重新生成；旧规则基准为 2.919363258334239 等。
+  assert.ok(Math.abs(out.action[1] - 2.9138951301574707) < 2e-5);
+  assert.ok(Math.abs(out.action[2] - (-2.2325332164764404)) < 2e-5);
+  assert.ok(Math.abs(out.buy[4] - 2.6431572437286377) < 2e-5);
+  assert.ok(Math.abs(out.value - 0.40307697653770447) < 2e-5);
 });
 
 test('AI：冷却中的技能被掩码，所有难度只返回合法行动与买得起的装备', () => {

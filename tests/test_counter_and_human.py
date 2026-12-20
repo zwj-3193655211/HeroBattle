@@ -120,8 +120,8 @@ class HumanDataTest(unittest.TestCase):
         self.assertEqual(normalized.shape, (41,))
         self.assertAlmostEqual(float(normalized[7]), 220.0 / 250.0, places=6)
         self.assertAlmostEqual(float(normalized[11]), 3 / 20, places=6)
-        self.assertAlmostEqual(float(normalized[9]), 0.26, places=6)
-        self.assertAlmostEqual(float(normalized[10]), (1.5 + 0.24) / 2.0, places=6)
+        self.assertAlmostEqual(float(normalized[9]), 0.36, places=6)
+        self.assertAlmostEqual(float(normalized[10]), (1.5 + 0.12) / 2.0, places=6)
 
     def test_upgrades_legacy_observation_with_skill_ready_flags(self) -> None:
         features = [0.0] * 39
@@ -193,7 +193,7 @@ class HumanDataTest(unittest.TestCase):
                     "skills": [{"name": "沐浴神光", "heal": 220}],
                     "traits": {
                         "graze": graze,
-                        "frenzy": {"chanceStep": 0.02, "multStep": 0.08},
+                        "frenzy": {"chanceStep": 0.02, "multStep": 0.04},
                     },
                 },
                 "decisions": [

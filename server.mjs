@@ -967,9 +967,9 @@ export function createHeroServer(options = {}) {
         } else if (ev.type === 'skill') {
           const skillName = ev.skill ? `「${ev.skill}」` : '';
           if (ev.heal > 0) {
-            lines.push(`💖 ${me} 使用技能${skillName}，回复 ${ev.heal} 点生命`);
+            lines.push(`💖 ${me} 使用技能${skillName}，回复 ${ev.heal} 点生命${ev.superEffective ? '（✨ 效果超群）' : ''}`);
           } else {
-            lines.push(`🎇 ${me} 使用技能${skillName}，对 ${opp} 造成 ${ev.damage} 点伤害`);
+            lines.push(`🎇 ${me} 使用技能${skillName}，对 ${opp} 造成 ${ev.damage} 点伤害${ev.crit ? '（⚡ 技能暴击）' : ''}`);
           }
         } else if (ev.type === 'pray') {
           if (!ev.success) {

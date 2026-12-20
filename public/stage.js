@@ -744,7 +744,7 @@
         burst(tx, ty, 8, ['#0c0a08', '#1c1611'], { speed: [40, 120], r: [2.5, 5], life: [0.3, 0.6], grav: 180 });
         applyDamage(foe, ev.damage);
         if (foe.hp <= 0) foe.dead = true;
-        damageFloat(foe, ev.damage, false, 'fire');
+        damageFloat(foe, ev.damage, !!ev.crit, 'fire');
         await wait(330);
         return;
       }
@@ -764,7 +764,7 @@
         burst(tx, ty, 18, ['#fff3c4', '#ffe08a', '#ffd166'], { speed: [80, 240], r: [1.5, 3.5], life: [0.25, 0.55], grav: 120, add: true });
         applyDamage(foe, ev.damage);
         if (foe.hp <= 0) foe.dead = true;
-        damageFloat(foe, ev.damage, false, 'hit');
+        damageFloat(foe, ev.damage, !!ev.crit, 'hit');
         await wait(330);
         return;
       }
@@ -803,9 +803,10 @@
         burst(hp.x, hp.y, 20, ['#ffe08a', '#ffd166', '#e0492e', '#fff3c4'], { speed: [90, 280], r: [1.5, 4], life: [0.3, 0.65], grav: 140, add: true });
         applyDamage(foe, ev.damage);
         if (foe.hp <= 0) foe.dead = true;
-        damageFloat(foe, ev.damage, false, 'hit');
+        damageFloat(foe, ev.damage, !!ev.crit, 'hit');
         // 大号主数字
         floatOn(foe, '-' + ev.damage, '#ffd7a8', 34, { delay: 0.04, rise: 42, crit: true, weight: 900, life: 1.15 });
+        if (ev.crit) floatOn(foe, '技能暴击', '#ffe08a', 18, { delay: 0.12, dy: -22, rise: 28, serif: true });
         await wait(520);
         return;
       }
@@ -826,7 +827,7 @@
         arc(hp.x, hp.y, 32 * foe.s, face - 1.0, face + 1.0, '#c9f1ff', 5 * foe.s, 0.3, { glow: true });
         applyDamage(foe, ev.damage);
         if (foe.hp <= 0) foe.dead = true;
-        damageFloat(foe, ev.damage, false, 'ice');
+        damageFloat(foe, ev.damage, !!ev.crit, 'ice');
         await wait(400);
         return;
       }
@@ -855,6 +856,7 @@
           await wait(135);
           if (!ok()) return;
         }
+        if (ev.crit) floatOn(foe, '技能暴击', '#ffe08a', 18, { delay: 0.08, dy: -24, rise: 28, serif: true });
         await wait(180);
         return;
       }
@@ -868,6 +870,7 @@
         burst(me.x, me.y - 10 * me.s, 20, ['#ffe08a', '#fff3c4', '#f0d69a', '#9be7bf'], { speed: [20, 70], r: [1.5, 4], life: [0.5, 1.0], grav: -110, add: true, drag: 0.95, spread: Math.PI, ang: -Math.PI / 2 });
         applyHeal(me, heal);
         floatOn(me, '+' + heal, '#a8f0cd', 26, { rise: 40 });
+        if (ev.superEffective) floatOn(me, '效果超群', '#ffe08a', 19, { delay: 0.1, dy: -22, rise: 30, serif: true });
         await wait(560);
         return;
       }

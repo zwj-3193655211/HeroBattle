@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "20261219-195011",
+  "updated_at": "20261220-115711",
   "selection": {
     "metric": "0.5 * vs_berserker_rule + 0.5 * vs_random - gate_penalty_if_failed",
     "gate_penalty": 0.05,
@@ -93,150 +93,136 @@
     }
   ],
   "specialists_selection": {
-    "metric": "0.5 * vs_berserker_rule + 0.5 * vs_random; tie-break vs_reference_then_update",
-    "games": 1000,
-    "updates": [
-      80,
-      100,
-      120,
-      140,
-      160,
-      180,
-      200,
-      220,
-      240,
-      260,
-      280,
-      300
-    ],
-    "report": "sim/runs/pool-selection/specialists-20261219-192609.json"
+    "metric": "专精对位 rr（7×7 固定英雄）+ 对通用模型 gen；real = 0.5×rr + 0.5×gen",
+    "source": "2026-12-20 最终规则下的全员一轮训练（7 个英雄各 +200 更新，按真实对打选最佳检查点）",
+    "report": "sim/runs/pool-selection/specialist-converge-v4/round1-final-20261220-115704.json"
   },
   "specialists": [
     {
-      "id": "specialist-paladin-r30-u260",
-      "label": "圣骑士专精 r30-u260",
-      "file": "pool/specialist-paladin-r30-u260.json",
-      "checkpoint": "sim/runs/specialist-paladin-r30/ckpt_0260.pt",
-      "update": 260,
+      "id": "specialist-paladin-v4-u1200",
+      "label": "圣骑士专精 最终规则 u1200",
+      "file": "pool/specialist-paladin-v4-u1200.json",
+      "checkpoint": "sim/runs/specialist-v4-paladin-r1/ckpt_1200.pt",
+      "update": 1200,
       "family": "specialist",
       "specialist_hero": "圣骑士",
       "hero_slug": "paladin",
-      "run": "sim/runs/specialist-paladin-r30",
+      "run": "sim/runs/specialist-v4-paladin-r1",
       "temperature": 1.0,
       "random_action_rate": 0.0,
       "random_buy_rate": 0.0,
-      "rule_score": 0.967,
-      "random_score": 0.879,
-      "reference_score": 0.562,
-      "combined_score": 0.923
+      "rr_score": 0.300167,
+      "gen_score": 0.873,
+      "real_score": 0.586583,
+      "description": "英雄专精：圣骑士（技能随机）；2026-12-20 最终规则（暴击率 30%、战士/圣骑士/法师补强、狂战士狂怒 +0.04、法师技能暴击、技能冷却上限 5、匕首 130→120）下的一轮全员训练；专精对位 rr=0.3002 / 对通用模型 gen=0.8730"
     },
     {
-      "id": "specialist-ranger-r30-u240",
-      "label": "游侠专精 r30-u240",
-      "file": "pool/specialist-ranger-r30-u240.json",
-      "checkpoint": "sim/runs/specialist-ranger-r30/ckpt_0240.pt",
-      "update": 240,
+      "id": "specialist-ranger-v4-u1480",
+      "label": "游侠专精 最终规则 u1480",
+      "file": "pool/specialist-ranger-v4-u1480.json",
+      "checkpoint": "sim/runs/specialist-v4-ranger-r1/ckpt_1480.pt",
+      "update": 1480,
       "family": "specialist",
       "specialist_hero": "游侠",
       "hero_slug": "ranger",
-      "run": "sim/runs/specialist-ranger-r30",
+      "run": "sim/runs/specialist-v4-ranger-r1",
       "temperature": 1.0,
       "random_action_rate": 0.0,
       "random_buy_rate": 0.0,
-      "rule_score": 0.899,
-      "random_score": 0.889,
-      "reference_score": 0.379,
-      "combined_score": 0.894
+      "rr_score": 0.438333,
+      "gen_score": 0.88425,
+      "real_score": 0.661292,
+      "description": "英雄专精：游侠（技能随机）；2026-12-20 最终规则（暴击率 30%、战士/圣骑士/法师补强、狂战士狂怒 +0.04、法师技能暴击、技能冷却上限 5、匕首 130→120）下的一轮全员训练；专精对位 rr=0.4383 / 对通用模型 gen=0.8842"
     },
     {
-      "id": "specialist-mage-r30-u280",
-      "label": "法师专精 r30-u280",
-      "file": "pool/specialist-mage-r30-u280.json",
-      "checkpoint": "sim/runs/specialist-mage-r30/ckpt_0280.pt",
-      "update": 280,
+      "id": "specialist-mage-v4-u2160",
+      "label": "法师专精 最终规则 u2160",
+      "file": "pool/specialist-mage-v4-u2160.json",
+      "checkpoint": "sim/runs/specialist-v4-mage-r1/ckpt_2160.pt",
+      "update": 2160,
       "family": "specialist",
       "specialist_hero": "法师",
       "hero_slug": "mage",
-      "run": "sim/runs/specialist-mage-r30",
+      "run": "sim/runs/specialist-v4-mage-r1",
       "temperature": 1.0,
       "random_action_rate": 0.0,
       "random_buy_rate": 0.0,
-      "rule_score": 0.883,
-      "random_score": 0.9025,
-      "reference_score": 0.537,
-      "combined_score": 0.8927499999999999
+      "rr_score": 0.582167,
+      "gen_score": 0.913375,
+      "real_score": 0.747771,
+      "description": "英雄专精：法师（技能随机）；2026-12-20 最终规则（暴击率 30%、战士/圣骑士/法师补强、狂战士狂怒 +0.04、法师技能暴击、技能冷却上限 5、匕首 130→120）下的一轮全员训练；专精对位 rr=0.5822 / 对通用模型 gen=0.9134"
     },
     {
-      "id": "specialist-berserker-r30-u300",
-      "label": "狂战士专精 r30-u300",
-      "file": "pool/specialist-berserker-r30-u300.json",
-      "checkpoint": "sim/runs/specialist-berserker-r30/ckpt_0300.pt",
-      "update": 300,
+      "id": "specialist-berserker-v4-u1400",
+      "label": "狂战士专精 最终规则 u1400",
+      "file": "pool/specialist-berserker-v4-u1400.json",
+      "checkpoint": "sim/runs/specialist-v4-berserker-r1/ckpt_1400.pt",
+      "update": 1400,
       "family": "specialist",
       "specialist_hero": "狂战士",
       "hero_slug": "berserker",
-      "run": "sim/runs/specialist-berserker-r30",
+      "run": "sim/runs/specialist-v4-berserker-r1",
       "temperature": 1.0,
       "random_action_rate": 0.0,
       "random_buy_rate": 0.0,
-      "rule_score": 0.9155,
-      "random_score": 0.8065,
-      "reference_score": 0.636,
-      "combined_score": 0.861
+      "rr_score": 0.8535,
+      "gen_score": 0.85775,
+      "real_score": 0.855625,
+      "description": "英雄专精：狂战士（技能随机）；2026-12-20 最终规则（暴击率 30%、战士/圣骑士/法师补强、狂战士狂怒 +0.04、法师技能暴击、技能冷却上限 5、匕首 130→120）下的一轮全员训练；专精对位 rr=0.8535 / 对通用模型 gen=0.8578"
     },
     {
-      "id": "specialist-priest-r30-u220",
-      "label": "牧师专精 r30-u220",
-      "file": "pool/specialist-priest-r30-u220.json",
-      "checkpoint": "sim/runs/specialist-priest-r30/ckpt_0220.pt",
-      "update": 220,
+      "id": "specialist-priest-v4-u2100",
+      "label": "牧师专精 最终规则 u2100",
+      "file": "pool/specialist-priest-v4-u2100.json",
+      "checkpoint": "sim/runs/specialist-v4-priest-r1/ckpt_2100.pt",
+      "update": 2100,
       "family": "specialist",
       "specialist_hero": "牧师",
       "hero_slug": "priest",
-      "run": "sim/runs/specialist-priest-r30",
+      "run": "sim/runs/specialist-v4-priest-r1",
       "temperature": 1.0,
       "random_action_rate": 0.0,
       "random_buy_rate": 0.0,
-      "rule_score": 0.868,
-      "random_score": 0.921,
-      "reference_score": 0.503,
-      "combined_score": 0.8945000000000001
+      "rr_score": 0.36125,
+      "gen_score": 0.9485,
+      "real_score": 0.654875,
+      "description": "英雄专精：牧师（技能随机）；2026-12-20 最终规则（暴击率 30%、战士/圣骑士/法师补强、狂战士狂怒 +0.04、法师技能暴击、技能冷却上限 5、匕首 130→120）下的一轮全员训练；专精对位 rr=0.3613 / 对通用模型 gen=0.9485"
     },
     {
-      "id": "specialist-assassin-r30-u280",
-      "label": "刺客专精 r30-u280",
-      "file": "pool/specialist-assassin-r30-u280.json",
-      "checkpoint": "sim/runs/specialist-assassin-r30/ckpt_0280.pt",
-      "update": 280,
+      "id": "specialist-assassin-v4-u1920",
+      "label": "刺客专精 最终规则 u1920",
+      "file": "pool/specialist-assassin-v4-u1920.json",
+      "checkpoint": "sim/runs/specialist-v4-assassin-r1/ckpt_1920.pt",
+      "update": 1920,
       "family": "specialist",
       "specialist_hero": "刺客",
       "hero_slug": "assassin",
-      "run": "sim/runs/specialist-assassin-r30",
+      "run": "sim/runs/specialist-v4-assassin-r1",
       "temperature": 1.0,
       "random_action_rate": 0.0,
       "random_buy_rate": 0.0,
-      "rule_score": 0.901,
-      "random_score": 0.891,
-      "reference_score": 0.607,
-      "combined_score": 0.896
+      "rr_score": 0.723417,
+      "gen_score": 0.906375,
+      "real_score": 0.814896,
+      "description": "英雄专精：刺客（技能随机）；2026-12-20 最终规则（暴击率 30%、战士/圣骑士/法师补强、狂战士狂怒 +0.04、法师技能暴击、技能冷却上限 5、匕首 130→120）下的一轮全员训练；专精对位 rr=0.7234 / 对通用模型 gen=0.9064"
     },
     {
-      "id": "specialist-warrior-r30-u220",
-      "label": "战士专精 r30-u220",
-      "file": "pool/specialist-warrior-r30-u220.json",
-      "checkpoint": "sim/runs/specialist-warrior-r30/ckpt_0220.pt",
-      "update": 220,
+      "id": "specialist-warrior-v4-u3200",
+      "label": "战士专精 最终规则 u3200",
+      "file": "pool/specialist-warrior-v4-u3200.json",
+      "checkpoint": "sim/runs/specialist-v4-warrior-r1/ckpt_3200.pt",
+      "update": 3200,
       "family": "specialist",
       "specialist_hero": "战士",
       "hero_slug": "warrior",
-      "run": "sim/runs/specialist-warrior-r30",
+      "run": "sim/runs/specialist-v4-warrior-r1",
       "temperature": 1.0,
       "random_action_rate": 0.0,
       "random_buy_rate": 0.0,
-      "rule_score": 0.784,
-      "random_score": 0.865,
-      "reference_score": 0.373,
-      "combined_score": 0.8245
+      "rr_score": 0.241167,
+      "gen_score": 0.905875,
+      "real_score": 0.573521,
+      "description": "英雄专精：战士（技能随机）；2026-12-20 最终规则（暴击率 30%、战士/圣骑士/法师补强、狂战士狂怒 +0.04、法师技能暴击、技能冷却上限 5、匕首 130→120）下的一轮全员训练；专精对位 rr=0.2412 / 对通用模型 gen=0.9059"
     }
   ],
   "specialists_retired_at": "20261219-143447",
@@ -291,6 +277,111 @@
       "id": "v26-tactician-u660",
       "reason": "被 v27-tactician-u870 取代（综合 0.839 → 0.8865，正面对战 7.7%）",
       "at": "20261219-195011"
+    },
+    {
+      "id": "specialist-paladin-r30-u260",
+      "reason": "被 weak3 循环训练后的专精取代（对 4 通用联赛均值 0.3966 -> 0.7247）",
+      "at": "20261219-205431"
+    },
+    {
+      "id": "specialist-ranger-r30-u240",
+      "reason": "被 weak3 循环训练后的专精取代（对 4 通用联赛均值 0.3966 -> 0.7247）",
+      "at": "20261219-205431"
+    },
+    {
+      "id": "specialist-mage-r30-u280",
+      "reason": "被 weak3 循环训练后的专精取代（对 4 通用联赛均值 0.3966 -> 0.7247）",
+      "at": "20261219-205431"
+    },
+    {
+      "id": "specialist-berserker-r30-u300",
+      "reason": "被 weak3 循环训练后的专精取代（对 4 通用联赛均值 0.3966 -> 0.7247）",
+      "at": "20261219-205431"
+    },
+    {
+      "id": "specialist-priest-r30-u220",
+      "reason": "被 weak3 循环训练后的专精取代（对 4 通用联赛均值 0.3966 -> 0.7247）",
+      "at": "20261219-205431"
+    },
+    {
+      "id": "specialist-assassin-r30-u280",
+      "reason": "被 weak3 循环训练后的专精取代（对 4 通用联赛均值 0.3966 -> 0.7247）",
+      "at": "20261219-205431"
+    },
+    {
+      "id": "specialist-warrior-r30-u220",
+      "reason": "被 weak3 循环训练后的专精取代（对 4 通用联赛均值 0.3966 -> 0.7247）",
+      "at": "20261219-205431"
+    },
+    {
+      "id": "specialist-paladin-weak3-u420",
+      "reason": "被等量补训后的专精取代（三阶段收敛训练，专精对位强度更高）",
+      "at": "20261220-001223"
+    },
+    {
+      "id": "specialist-ranger-weak3-u300",
+      "reason": "被等量补训后的专精取代（三阶段收敛训练，专精对位强度更高）",
+      "at": "20261220-001223"
+    },
+    {
+      "id": "specialist-mage-weak3-u440",
+      "reason": "被等量补训后的专精取代（三阶段收敛训练，专精对位强度更高）",
+      "at": "20261220-001223"
+    },
+    {
+      "id": "specialist-berserker-weak3-u760",
+      "reason": "被等量补训后的专精取代（三阶段收敛训练，专精对位强度更高）",
+      "at": "20261220-001223"
+    },
+    {
+      "id": "specialist-priest-weak3-u580",
+      "reason": "被等量补训后的专精取代（三阶段收敛训练，专精对位强度更高）",
+      "at": "20261220-001223"
+    },
+    {
+      "id": "specialist-assassin-weak3-u480",
+      "reason": "被等量补训后的专精取代（三阶段收敛训练，专精对位强度更高）",
+      "at": "20261220-001223"
+    },
+    {
+      "id": "specialist-warrior-weak3-u1080",
+      "reason": "被等量补训后的专精取代（三阶段收敛训练，专精对位强度更高）",
+      "at": "20261220-001223"
+    },
+    {
+      "id": "specialist-paladin-eq-u1000",
+      "reason": "被最终规则下的专精取代",
+      "at": "20261220-115711"
+    },
+    {
+      "id": "specialist-ranger-eq-u1320",
+      "reason": "被最终规则下的专精取代",
+      "at": "20261220-115711"
+    },
+    {
+      "id": "specialist-mage-eq-u2000",
+      "reason": "被最终规则下的专精取代",
+      "at": "20261220-115711"
+    },
+    {
+      "id": "specialist-berserker-eq-u1340",
+      "reason": "被最终规则下的专精取代",
+      "at": "20261220-115711"
+    },
+    {
+      "id": "specialist-priest-eq-u1960",
+      "reason": "被最终规则下的专精取代",
+      "at": "20261220-115711"
+    },
+    {
+      "id": "specialist-assassin-eq-u1760",
+      "reason": "被最终规则下的专精取代",
+      "at": "20261220-115711"
+    },
+    {
+      "id": "specialist-warrior-eq-u3100",
+      "reason": "被最终规则下的专精取代",
+      "at": "20261220-115711"
     }
   ],
   "league_selection": {
@@ -300,5 +391,7 @@
     "note": "池联赛比“对规则/对随机”更能反映真实强度；后者已饱和"
   },
   "rule_rounds": 30,
-  "rule_note": "规则上限 30 回合；AI 从第 29 回合起禁祈福（最后两轮）；池内权重均为 30 回合规则下重训"
+  "rule_note": "最终规则：基础暴击率 20%→30%；战士攻击 70→80 且铁壁每层 +5% 格挡反击伤害；圣骑士攻击 80→85 且完全格挡成功且敌方触发暴击时也叠加守护；法师新增技能暴击（基础 20%，每层奥术专注 +4%），治疗技能暴击称「效果超群」；狂战士狂怒每层暴击倍率 +0.08→+0.04；技能冷却上限 5 回合（基础冷却 + 已用次数，封顶 5）；匕首价格 130→120",
+  "rule_version": "2026-12-20-final",
+  "models_note": "池内 4 个通用模型仍是 2026-12-20 英雄补强规则之前训练的权重（本轮未重训综合大模型与 MoE），专精已按最终规则重训；换用通用模型前需注意规则差异。"
 }

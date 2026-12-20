@@ -8,46 +8,48 @@ export const ACTIONS = ['attack', 'skill', 'pray', 'heal', 'block'];
 
 /** 基础数值常量 */
 export const BASE_BLOCK = 225;          // 基础格挡值
-export const CRIT_CHANCE = 0.2;         // 基础暴击率
+export const CRIT_CHANCE = 0.3;         // 基础暴击率
 export const CRIT_MULT = 1.5;           // 基础暴击倍率
 export const ATTACK_MIN_RATE = 0.8;     // 普攻下限：攻击力 × 80%（向上取整）
 export const HEAL_ACTION = 250;         // 恢复行动的基础治疗量
+export const SKILL_COOLDOWN_CAP = 5;    // 技能冷却上限：达到后每多用一次也不再增加
 
 /** 成长型英雄特性参数 */
 export const TRAIT_PARAMS = {
-  ironwall: { startBlock: 245, stepBlock: 5, maxBlock: 300, maxStacks: 11 },
+  ironwall: { startBlock: 245, stepBlock: 5, maxBlock: 300, maxStacks: 11, counterDamageStep: 0.05 },
   guard: {
     baseReduction: 0.25,
     stepReduction: 0.25,
     maxReduction: 1.0,
     maxStacks: 4,
     blessingGuaranteedCrit: true,
+    blockTriggersGuard: true,
   },
   graze: { basePenetrationPct: 20, penetrationStepPct: 3, attackStep: 3, maxStacks: 6, triggersOnAnyBlock: true },
-  arcane: { skillStep: 0.05, maxStacks: 6 },
-  frenzy: { chanceStep: 0.02, multStep: 0.08, maxStacks: 20 },
+  arcane: { skillStep: 0.05, maxStacks: 6, skillCritChance: 0.2, skillCritChanceStep: 0.04 },
+  frenzy: { chanceStep: 0.02, multStep: 0.04, maxStacks: 20 },
   grace: { healStep: 0.08, maxStacks: 5 },
   deadly: { attackMultiplier: 1.1 },
 };
 
 export const HERO_TRAITS = {
-  ironwall: { name: '铁壁', desc: '格挡值 245 起，每次完全格挡 +5（上限 300）' },
-  guard: { name: '守护', desc: '受到命中暴击时获得「庇佑」，并叠加守护：每层使所受暴击倍率 −0.25（最多 4 层，最低 1.0 免暴）；庇佑会强化下一次普攻或格挡反击，必定暴击' },
+  ironwall: { name: '铁壁', desc: '格挡值 245 起，每次完全格挡 +5（上限 300）；每层使自己的格挡反击伤害 +5%' },
+  guard: { name: '守护', desc: '受到命中暴击时获得「庇佑」，并叠加守护：每层使所受暴击倍率 −0.25（最多 4 层，最低 1.0 免暴）；完全格挡成功且对方的攻击触发了暴击判定时，同样叠加守护并获得「庇佑」；庇佑会强化下一次普攻或格挡反击，必定暴击' },
   graze: { name: '穿隙', desc: '对手选择格挡时触发（包括完全格挡与势均力敌）：实际伤害 = 溢出伤害 + 四舍五入(被格挡部分 × 穿透率)。初始穿透 20%，每次触发 +3 个百分点且攻击力 +3（最多 6 层，最高 38%）；未格挡不触发也不叠层' },
-  arcane: { name: '奥术专注', desc: '每释放一次技能，后续技能效果（伤害与技能治疗）永久 +5%（最多 6 层，+30%），不增幅通用「恢复」' },
-  frenzy: { name: '狂怒', desc: '每累计损失初始生命的 10%：暴击率 +2%、暴击倍率 +0.08（永久，最多 20 层）' },
+  arcane: { name: '奥术专注', desc: '每释放一次技能，后续技能效果（伤害与技能治疗）永久 +5%（最多 6 层，+30%），不增幅通用「恢复」；技能另有 20% 暴击几率，每层奥术专注再 +4%（最多 44%）：伤害技能暴击 ×1.5 并可触发圣骑士的守护，治疗技能暴击称「效果超群」×1.5 且不触发守护' },
+  frenzy: { name: '狂怒', desc: '每累计损失初始生命的 10%：暴击率 +2%、暴击倍率 +0.04（永久，最多 20 层）' },
   grace: { name: '圣疗', desc: '每次成功治疗（恢复或治疗技能），后续治疗永久 +8%（最多 5 层，+40%）' },
   deadly: { name: '致命', desc: '攻击力 +10%（基础、装备、祈福都乘）' },
 };
 
 const HERO_BASE = [
-  { name: '圣骑士', health: 1200, attack_power: 80, trait: 'guard' },
+  { name: '圣骑士', health: 1200, attack_power: 85, trait: 'guard' },
   { name: '游侠', health: 1000, attack_power: 100, trait: 'graze' },
   { name: '法师', health: 900, attack_power: 120, trait: 'arcane' },
   { name: '狂战士', health: 1100, attack_power: 90, trait: 'frenzy' },
   { name: '牧师', health: 1050, attack_power: 95, trait: 'grace' },
   { name: '刺客', health: 950, attack_power: 120, trait: 'deadly' },
-  { name: '战士', health: 1300, attack_power: 70, trait: 'ironwall' },
+  { name: '战士', health: 1300, attack_power: 80, trait: 'ironwall' },
 ];
 
 export const HERO_POOL = HERO_BASE.map((h) => ({
@@ -67,7 +69,7 @@ export const SKILL_LIST = [
 
 // 装备阶梯：攻击可分段投入；1100 金神装需要祈福凑钱，并都承担一部分生存能力。
 export const EQUIPMENT_POOL = [
-  { name: '匕首', attack_bonus: 10, health_bonus: 0, price: 130 },
+  { name: '匕首', attack_bonus: 10, health_bonus: 0, price: 120 },
   { name: '布甲', attack_bonus: 0, health_bonus: 120, price: 100 },
   { name: '长剑', attack_bonus: 24, health_bonus: 0, price: 300 },
   { name: '铁甲', attack_bonus: 0, health_bonus: 600, price: 440 },
@@ -158,6 +160,14 @@ export class Fighter {
     return TRAIT_PARAMS.arcane.skillStep * Math.min(this.traitStacks, TRAIT_PARAMS.arcane.maxStacks);
   }
 
+  /** 技能暴击率：只有法师的「奥术专注」提供，基础 20%，每层 +4%（最多 44%） */
+  getSkillCritChance() {
+    if (this.trait !== 'arcane') return 0;
+    const p = TRAIT_PARAMS.arcane;
+    const stacks = Math.min(this.traitStacks, p.maxStacks);
+    return p.skillCritChance + p.skillCritChanceStep * stacks;
+  }
+
   /** 圣疗加成（小数） */
   getGraceBonus() {
     if (this.trait !== 'grace') return 0;
@@ -189,7 +199,7 @@ export class Fighter {
     } else if (this.trait === 'graze') {
       note = `穿透 ${this.getGrazePenetrationPct()}% · 攻击 +${stacks * p.attackStep}`;
     } else if (this.trait === 'arcane') {
-      note = `技能 +${Math.round(p.skillStep * stacks * 100)}%`;
+      note = `技能 +${Math.round(p.skillStep * stacks * 100)}% · 技能暴击 ${Math.round(this.getSkillCritChance() * 100)}%`;
     } else if (this.trait === 'frenzy') {
       stacks = this.getFrenzyLayers();
       const prof = this.getCritProfile();
@@ -291,6 +301,28 @@ function rollBasicAttack(attacker, defender, rng) {
     if (crit) damage = Math.round(damage * critMult);
   }
   return { damage, crit, critImmune, critMult, guardK, guaranteedCrit };
+}
+
+/** 伤害技能的暴击判定：只有法师有技能暴击率；暴击倍率可被圣骑士的守护削弱 */
+function rollSkillAttack(attacker, defender, rng, chance) {
+  const base = Math.round(attacker.skill.damage * (1 + attacker.getArcaneBonus()));
+  const roll = { damage: base, crit: false, critImmune: false, critMult: 1, guardK: 0, guaranteedCrit: false };
+  // 没有技能暴击率的英雄不掷骰，随机序列与其他英雄保持一致
+  if (chance <= 0) return roll;
+  if (rng() >= chance) return roll;
+  if (defender && defender.trait === 'guard') {
+    const gp = TRAIT_PARAMS.guard;
+    roll.guardK = Math.min(defender.traitStacks + 1, gp.maxStacks);
+    const reduction = Math.min(gp.maxReduction, gp.baseReduction + gp.stepReduction * (roll.guardK - 1));
+    roll.critMult = Math.max(1, CRIT_MULT - reduction);
+    if (roll.critMult > 1) roll.crit = true;
+    else roll.critImmune = true;
+  } else {
+    roll.critMult = CRIT_MULT;
+    roll.crit = true;
+  }
+  if (roll.crit) roll.damage = Math.round(base * roll.critMult);
+  return roll;
 }
 
 /** 暴击战报后缀 */
@@ -439,10 +471,21 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
     const blockerLabel = labelOf(blocker, blockerIdx);
     const attackerLabel = labelOf(originalAttacker, attackerIdx);
     const roll = rollBasicAttack(blocker, originalAttacker, rng);
+    // 战士「铁壁」：每层使自己的格挡反击伤害 +5%
+    let counterNote = '';
+    if (blocker.trait === 'ironwall') {
+      const p = TRAIT_PARAMS.ironwall;
+      const stacks = Math.min(blocker.traitStacks, p.maxStacks);
+      if (stacks > 0) {
+        const bonus = p.counterDamageStep * stacks;
+        roll.damage = Math.round(roll.damage * (1 + bonus));
+        counterNote = `（铁壁 ${stacks} 层：反击伤害 +${Math.round(bonus * 100)}%）`;
+      }
+    }
     const gainedBlessing = addGuardStack(originalAttacker, roll);
     applyDamage(originalAttacker, roll.damage);
     const note = critNoteOf(roll);
-    lines.push(`⚔️ ${blockerLabel} 格挡反击，对 ${attackerLabel} 造成 ${roll.damage} 点伤害${note}${guardBlessingNote(gainedBlessing)}`);
+    lines.push(`⚔️ ${blockerLabel} 格挡反击，对 ${attackerLabel} 造成 ${roll.damage} 点伤害${note}${counterNote}${guardBlessingNote(gainedBlessing)}`);
     events.push({
       type: 'attack',
       actor: blockerIdx,
@@ -482,10 +525,13 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
               ...guardAttackEventFields(roll, gainedBlessing),
             });
           } else {
-            lines.push(`🛡️ ${oppLabel} 完全格挡，实际受到 0 点伤害`);
+            // 完全格挡成功：对方攻击触发了暴击判定时，圣骑士同样叠加守护并获得庇佑
+            const gainedBlessing = addGuardStack(opp, roll);
+            lines.push(`🛡️ ${oppLabel} 完全格挡，实际受到 0 点伤害${guardBlessingNote(gainedBlessing)}`);
             events.push({
               type: 'attack', actor: meIdx, target: oppIdx, damage: roll.damage, crit: roll.crit,
               outcome: 'fullBlock', block: bv,
+              ...guardAttackEventFields(roll, gainedBlessing),
             });
           }
 
@@ -557,24 +603,39 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
         });
       }
     } else if (act === 'skill') {
-      // 使用技能：基础冷却 + 已使用次数，之后回合末统一 -1
-      me.coolDown = me.skill.cool_down + me.num;
+      // 使用技能：基础冷却 + 已使用次数（上限 SKILL_COOLDOWN_CAP），之后回合末统一 -1
+      me.coolDown = Math.min(SKILL_COOLDOWN_CAP, me.skill.cool_down + me.num);
       me.num += 1;
       const arcaneBonus = me.getArcaneBonus();
       const skillNote = arcaneBonus > 0 ? `（奥术专注 +${Math.round(arcaneBonus * 100)}%）` : '';
+      const skillCritChance = me.getSkillCritChance();
 
       if (me.skill.heal > 0) {
-        const amount = healAmount(me, me.skill.heal, true);
+        // 治疗技能：暴击称「效果超群」，治疗量 ×1.5；不触发圣骑士的守护
+        let amount = healAmount(me, me.skill.heal, true);
+        const superEffective = skillCritChance > 0 && rng() < skillCritChance;
+        if (superEffective) amount = Math.round(amount * CRIT_MULT);
         const healed = applyHeal(me, amount);
-        lines.push(`💖 ${meLabel} 使用【${me.skill.name}】，回复 ${healed} 点生命${skillNote}`);
-        events.push({ type: 'skill', actor: meIdx, target: meIdx, skill: me.skill.name, damage: 0, heal: healed });
+        const critNote = superEffective ? `（✨ 效果超群 ×${fmtNumber(CRIT_MULT)}）` : '';
+        lines.push(`💖 ${meLabel} 使用【${me.skill.name}】，回复 ${healed} 点生命${skillNote}${critNote}`);
+        events.push({
+          type: 'skill', actor: meIdx, target: meIdx, skill: me.skill.name,
+          damage: 0, heal: healed, superEffective,
+        });
         if (me.trait === 'arcane' && me.traitStacks < TRAIT_PARAMS.arcane.maxStacks) me.traitStacks += 1;
         if (me.trait === 'grace' && me.traitStacks < TRAIT_PARAMS.grace.maxStacks) me.traitStacks += 1;
       } else {
-        const dmg = Math.round(me.skill.damage * (1 + arcaneBonus));
-        applyDamage(opp, dmg);
-        lines.push(`🎇 ${meLabel} 使用【${me.skill.name}】，对 ${oppLabel} 造成 ${dmg} 点伤害${skillNote}`);
-        events.push({ type: 'skill', actor: meIdx, target: oppIdx, skill: me.skill.name, damage: dmg });
+        // 伤害技能：法师有技能暴击判定，暴击倍率会被圣骑士的守护削弱，并可触发守护
+        const roll = rollSkillAttack(me, opp, rng, skillCritChance);
+        const gainedBlessing = addGuardStack(opp, roll);
+        applyDamage(opp, roll.damage);
+        const critNote = critNoteOf(roll);
+        lines.push(`🎇 ${meLabel} 使用【${me.skill.name}】，对 ${oppLabel} 造成 ${roll.damage} 点伤害${skillNote}${critNote}${guardBlessingNote(gainedBlessing)}`);
+        events.push({
+          type: 'skill', actor: meIdx, target: oppIdx, skill: me.skill.name, damage: roll.damage,
+          crit: roll.crit, critMult: roll.critMult, superEffective: false,
+          guardBlessed: gainedBlessing,
+        });
         if (me.trait === 'arcane' && me.traitStacks < TRAIT_PARAMS.arcane.maxStacks) me.traitStacks += 1;
       }
     } else if (act === 'pray') {
@@ -662,11 +723,11 @@ export function judgeRound(a, b, round) {
 
 export const RULES_TEXT = [
   '每回合双方同时秘密选择一项行动：攻击 / 技能 / 祈福 / 恢复 / 格挡，双方都提交后一起结算。',
-  '攻击：造成 [攻击力×80%（向上取整）, 攻击力] 的随机伤害，有 20% 概率暴击（伤害 ×1.5；技能不会暴击）。',
-  '技能：伤害技能造成固定伤害并无视格挡；治疗技能「沐浴神光」回复 220 生命，不打断对手的祈福或恢复。技能不会暴击，使用后进入冷却，每多用一次冷却 +1。',
+  '攻击：造成 [攻击力×80%（向上取整）, 攻击力] 的随机伤害，有 30% 基础暴击率（伤害 ×1.5）。',
+  '技能：伤害技能造成固定伤害并无视格挡；治疗技能「沐浴神光」回复 220 生命，不打断对手的祈福或恢复。使用后进入冷却，每多用一次冷却 +1（冷却上限 5 回合，达到上限后不再增加）。除法师外技能不会暴击；法师的技能另有暴击判定：基础 20%，每层「奥术专注」再 +4%（最高 44%）。伤害技能暴击时伤害 ×1.5，暴击倍率会被圣骑士的守护削弱，并可触发圣骑士的守护与庇佑；治疗技能暴击称「效果超群」，治疗量 ×1.5，且不触发圣骑士的守护。',
   '祈福：金币 +100，并有 50% 概率攻击 +10、50% 概率生命 +150；恢复：回复 250 生命。二者只有被对手选择普攻或伤害技能时才会被打断，纯治疗技能不会打断。游戏没有生命上限，治疗可以超过初始生命。',
-  '格挡：抵挡最多 225 点普攻伤害（战士「铁壁」更高）；伤害低于格挡值时，被攻击方完全格挡，格挡者立刻打出一次普攻反击；伤害恰好等于格挡值时称为「势均力敌」，被攻击方不扣血且不触发反击；伤害高于格挡值时，被攻击方只承受超出部分。',
+  '格挡：抵挡最多 225 点普攻伤害（战士「铁壁」更高）；伤害低于格挡值时，被攻击方完全格挡，格挡者立刻打出一次普攻反击；伤害恰好等于格挡值时称为「势均力敌」，被攻击方不扣血且不触发反击；伤害高于格挡值时，被攻击方只承受超出部分。完全格挡成功且对方的攻击触发了暴击判定时，圣骑士同样叠加守护并获得「庇佑」。',
   '购买装备：花费金币永久提升攻击 / 生命，不消耗行动、不限购买次数，战斗中随时可买。',
-  '英雄特性（可成长）：铁壁每次完全格挡 +5 格挡值；守护受到命中暴击后获得「庇佑」并叠加守护：每层所受暴击倍率 −0.25，最多 4 层（累计 −0.25、−0.50、−0.75、−1.00），最终按 max(1, 攻击者当前暴击倍率 − 守护减免) 结算；庇佑会保留到后续回合，使下一次普攻或格挡反击必定暴击，但不增幅不会暴击的伤害技能；穿隙在对手选择格挡时触发（包括完全格挡与势均力敌），实际伤害 = 溢出部分 + 四舍五入(被格挡部分 × 当前穿透率)，初始穿透 20%，每次触发 +3 个百分点且攻击力 +3（最多 6 层，最高穿透 38%）；未格挡不触发也不叠层；奥术专注每次施法提高后续技能效果（含技能治疗，不含通用恢复）；狂怒按累计已损失生命 / 初始生命叠层（每 10% 一层，永久保留，最多 20 层，每层暴击率 +2%、暴击倍率 +0.08）；圣疗每次成功治疗提高后续治疗（恢复与治疗技能都生效）；致命攻击力 +10%。',
+  '英雄特性（可成长）：铁壁每次完全格挡 +5 格挡值，并且每层使自己的格挡反击伤害 +5%；守护受到命中暴击（含法师的技能暴击）后获得「庇佑」并叠加守护：每层所受暴击倍率 −0.25，最多 4 层（累计 −0.25、−0.50、−0.75、−1.00），最终按 max(1, 攻击者当前暴击倍率 − 守护减免) 结算；完全格挡成功且敌方攻击触发暴击判定时同样叠加守护并获得庇佑；庇佑会保留到后续回合，使下一次普攻或格挡反击必定暴击，但不增幅不会暴击的伤害技能；穿隙在对手选择格挡时触发（包括完全格挡与势均力敌），实际伤害 = 溢出部分 + 四舍五入(被格挡部分 × 当前穿透率)，初始穿透 20%，每次触发 +3 个百分点且攻击力 +3（最多 6 层，最高穿透 38%）；未格挡不触发也不叠层；奥术专注每次施法提高后续技能效果（含技能治疗，不含通用恢复），同时技能获得 20% 暴击几率、每层再 +4%（最高 44%）；狂怒按累计已损失生命 / 初始生命叠层（每 10% 一层，永久保留，最多 20 层，每层暴击率 +2%、暴击倍率 +0.04）；圣疗每次成功治疗提高后续治疗（恢复与治疗技能都生效）；致命攻击力 +10%。',
   '30 回合仍未分胜负则按「当前生命 / 初始生命」的比例判定；血量归零则落败，双方同时归零为「玉石俱焚」。',
 ];

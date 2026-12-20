@@ -175,8 +175,8 @@ function legacyRoundLines(record, block) {
       }
     } else if (event.type === 'skill') {
       lines.push(event.heal > 0
-        ? `💖 ${me} 使用【${event.skill}】，回复 ${event.heal} 点生命`
-        : `🎇 ${me} 使用【${event.skill}】，对 ${opp} 造成 ${event.damage} 点伤害`);
+        ? `💖 ${me} 使用【${event.skill}】，回复 ${event.heal} 点生命${event.superEffective ? '（✨ 效果超群）' : ''}`
+        : `🎇 ${me} 使用【${event.skill}】，对 ${opp} 造成 ${event.damage} 点伤害${event.crit ? '（⚡ 技能暴击）' : ''}`);
     } else if (event.type === 'pray') {
       if (!event.success) {
         lines.push(`🍀 ${me} 的祈福被打断！`);

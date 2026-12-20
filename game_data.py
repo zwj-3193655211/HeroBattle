@@ -38,11 +38,11 @@ SKILL_LIST = [
 # health: 英雄初始生命值
 # attack_power: 英雄初始攻击力
 HERO_POOL = [
-    {"name": "圣骑士", "health": 1200, "attack_power": 80},  # 高生命值，低攻击力，防御型英雄
+    {"name": "圣骑士", "health": 1200, "attack_power": 85},  # 高生命值，低攻击力，防御型英雄
     {"name": "游侠", "health": 1000, "attack_power": 100},   # 平衡型英雄
     {"name": "法师", "health": 900, "attack_power": 120},    # 低生命值，高攻击力，攻击型英雄
     {"name": "狂战士", "health": 1100, "attack_power": 90},  # 较高生命值，中等攻击力
     {"name": "牧师", "health": 1050, "attack_power": 95},    # 较高生命值，中等攻击力
     {"name": "刺客", "health": 950, "attack_power": 130},    # 低生命值，极高攻击力
-    {"name": "战士", "health": 1300, "attack_power": 70}     # 极高生命值，低攻击力
+    {"name": "战士", "health": 1300, "attack_power": 80}     # 极高生命值，低攻击力
 ]

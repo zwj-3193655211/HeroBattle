@@ -150,7 +150,7 @@ test('打断规则：纯治疗技能不打断，普攻或伤害技能打断', ()
     type: 'pray', actor: 0, success: true, gold: 100, bonus: 'attack', attack: 10,
   });
   assert.deepEqual(events[1], {
-    type: 'skill', actor: 1, target: 1, skill: '沐浴神光', damage: 0, heal: 220,
+    type: 'skill', actor: 1, target: 1, skill: '沐浴神光', damage: 0, heal: 220, superEffective: false,
   });
   assert.equal(a.gold, 1100);
   assert.equal(a.attackPower, 110);
@@ -164,7 +164,7 @@ test('打断规则：纯治疗技能不打断，普攻或伤害技能打断', ()
   b.currentAction = 'heal';
   ({ events } = resolveRoundDetailed(a, b, seqRng([])));
   assert.deepEqual(events[0], {
-    type: 'skill', actor: 0, target: 0, skill: '沐浴神光', damage: 0, heal: 220,
+    type: 'skill', actor: 0, target: 0, skill: '沐浴神光', damage: 0, heal: 220, superEffective: false,
   });
   assert.deepEqual(events[1], { type: 'heal', actor: 1, success: true, value: 250 });
   assert.equal(b.health, 750);
@@ -226,12 +226,44 @@ test('技能冷却逐次 +1', () => {
   assert.equal(a.num, 2);
 });
 
+test('技能冷却上限 5 回合：达到上限后不再增加', () => {
+  const a = make('甲', 5000, 100, '毁灭斩'); // 冷却 5
+  const b = make('乙', 5000, 100);
+  const cd = [];
+  for (let i = 0; i < 8; i++) {
+    while (a.coolDown > 0) {
+      a.currentAction = 'block';
+      b.currentAction = 'block';
+      resolveRound(a, b, seqRng([]));
+    }
+    a.currentAction = 'skill';
+    b.currentAction = 'block';
+    resolveRound(a, b, seqRng([]));
+    cd.push(a.coolDown);
+  }
+  // 毁灭斩 cd=5：施放后冷却 = min(上限 5, 5+已用次数)，回合末 -1 → 恒为 4
+  assert.deepEqual(cd, [4, 4, 4, 4, 4, 4, 4, 4]);
+  assert.equal(a.num, 8, '技能使用次数照常累计');
+  assert.ok(a.coolDown <= 5, '冷却不会超过上限');
+
+  // 冷却取值上限本身
+  const capped = make('丙', 5000, 100, '毁灭斩');
+  for (let i = 0; i < 12; i++) {
+    capped.currentAction = 'skill';
+    b.currentAction = 'block';
+    resolveRound(capped, b, seqRng([]));
+    assert.ok(capped.coolDown <= 5, `第 ${i + 1} 次施放后冷却 ${capped.coolDown} 不超过 8`);
+    capped.currentAction = 'block';
+    resolveRound(capped, b, seqRng([]));
+  }
+});
+
 test('装备购买：方案 B 价格、不限购、加属性并扣金币', () => {
   const f = createFighter(0, 0); // 圣骑士 1200/80
   const atk0 = f.attackPower;
   const hp0 = f.health;
   f.gold = 300;
-  const price = EQUIPMENT_POOL[0].price; // 匕首 130
+  const price = EQUIPMENT_POOL[0].price; // 匕首 120
   let r = f.buy(0);
   assert.equal(r.ok, true);
   assert.equal(f.gold, 300 - price);
@@ -256,7 +288,7 @@ test('装备购买：方案 B 价格、不限购、加属性并扣金币', () =>
 
   // 方案 B 数值核对
   const byName = Object.fromEntries(EQUIPMENT_POOL.map((e) => [e.name, e]));
-  assert.deepEqual([byName['匕首'].attack_bonus, byName['匕首'].price], [10, 130]);
+  assert.deepEqual([byName['匕首'].attack_bonus, byName['匕首'].price], [10, 120]);
   assert.deepEqual([byName['长剑'].attack_bonus, byName['长剑'].price], [24, 300]);
   assert.deepEqual([byName['巨斧'].attack_bonus, byName['巨斧'].price], [58, 560]);
   assert.deepEqual([byName['命运圣剑'].attack_bonus, byName['命运圣剑'].price], [75, 700]);
@@ -274,7 +306,7 @@ test('巨斧 560 + 铁甲 440 正好可用初始 1000 金搭配成攻防组合',
   assert.equal(f.buy(axeIndex).ok, true);
   assert.equal(f.buy(ironIndex).ok, true);
   assert.equal(f.gold, 0);
-  assert.equal(f.attackPower, 80 + 58);
+  assert.equal(f.attackPower, 85 + 58);
   assert.equal(f.health, 1200 + 600);
 });
 
@@ -295,10 +327,10 @@ test('命运圣剑：刺客单剑或剑加一把匕首都不会靠 95% 攻击锚
 test('装备不限购：初始 1000 金可买多件低阶装备', () => {
   const f = createFighter(2, 0); // 法师
   f.gold = 1000;
-  const buys = [0, 0, 0, 0, 0, 0, 0].map(() => f.buy(0)).filter((r) => r.ok).length; // 匕首 130 ×7 = 910
-  assert.equal(buys, 7);
-  assert.equal(f.gold, 90);
-  assert.equal(f.attackPower, 120 + 70);
+  const buys = Array.from({ length: 9 }, () => f.buy(0)).filter((r) => r.ok).length; // 匕首 120 ×8 = 960，第 9 件金币不足
+  assert.equal(buys, 8);
+  assert.equal(f.gold, 40);
+  assert.equal(f.attackPower, 120 + 80);
 });
 
 test('胜负判定：击杀 / 同归于尽 / 30 回合按血量百分比 / 平局', () => {
@@ -474,23 +506,23 @@ test('圣骑士「庇佑」：同回合新获得的庇佑不强化已经选定�
   assert.equal(p.guardBlessed, false);
 });
 
-test('圣骑士「守护」面对满层狂战士：3.1 − 1.0 = 2.1，而不是降到 1.0', () => {
+test('圣骑士「守护」面对满层狂战士：2.3 − 1.0 = 1.3，而不是降到 1.0', () => {
   const berserker = make('狂', 1100, 100, '火球术', 'frenzy');
-  const paladin = make('圣', 1200, 80, '火球术', 'guard');
+  const paladin = make('圣', 1200, 85, '火球术', 'guard');
   berserker.healthLost = berserker.initialHealth * 2;
   paladin.traitStacks = TRAIT_PARAMS.guard.maxStacks;
   const profile = berserker.getCritProfile();
-  assert.ok(Math.abs(profile.chance - 0.6) < 1e-12);
-  assert.equal(profile.mult, 3.1);
+  assert.ok(Math.abs(profile.chance - 0.7) < 1e-12);
+  assert.equal(profile.mult, 2.3);
 
   berserker.currentAction = 'attack';
   paladin.currentAction = 'pray';
   const r = resolveRoundDetailed(berserker, paladin, seqRng([0, 0.05]));
   assert.equal(r.events[0].crit, true);
-  assert.equal(r.events[0].critMult, 2.1);
-  assert.equal(r.events[0].damage, 168);
-  assert.equal(paladin.health, 1200 - 168);
-  assert.ok(r.lines.some((line) => line.includes('×2.1') && line.includes('守护削弱')));
+  assert.ok(Math.abs(r.events[0].critMult - 1.3) < 1e-9);
+  assert.equal(r.events[0].damage, 104);
+  assert.equal(paladin.health, 1200 - 104);
+  assert.ok(r.lines.some((line) => line.includes('×1.3') && line.includes('守护削弱')));
 });
 
 test('游侠「穿隙」：对手选择格挡即触发，造成溢出 + 穿透伤害', () => {
@@ -558,7 +590,7 @@ test('游侠「穿隙」：对手选择格挡即触发，造成溢出 + 穿透�
   assert.equal(wall.health, 1300 - 16);
   assert.equal(wall.traitStacks, 1, '完全格挡触发铁壁成长');
   assert.equal(wall.getBlockValue(), 250);
-  assert.equal(rg2.health, 1000 - 56, '战士格挡反击造成 70×80%=56');
+  assert.equal(rg2.health, 1000 - 59, '战士格挡反击造成 70×80%=56，铁壁 1 层再 ×1.05 = 59');
   assert.equal(rg2.traitStacks, 1, '游侠在被完全格挡时也叠穿隙');
   assert.ok(wallRound.lines.some((l) => l.includes('铁壁') && l.includes('250')));
 
@@ -676,30 +708,30 @@ test('游侠「穿隙」：威力等于格挡值时势均力敌、不反击，�
 test('狂战士「狂怒」：累计已损失生命永久叠层，最多 20 层', () => {
   const f = createFighter(3, 0); // 狂战士 1100/90
   let prof = f.getCritProfile();
-  assert.equal(prof.chance, 0.2);
+  assert.equal(prof.chance, 0.3);
   assert.equal(prof.mult, 1.5);
 
   f.healthLost = 109; // 累计损失 < 10% → 0 层
   assert.equal(f.getFrenzyLayers(), 0);
-  f.healthLost = 110; // 累计损失 10% → 1 层：22% / 1.58×
+  f.healthLost = 110; // 累计损失 10% → 1 层：32% / 1.54×
   assert.equal(f.getFrenzyLayers(), 1);
   prof = f.getCritProfile();
-  assert.ok(Math.abs(prof.chance - 0.22) < 1e-9);
-  assert.ok(Math.abs(prof.mult - 1.58) < 1e-9);
-  f.healthLost = 1100; // 累计损失 100% → 10 层：40% / 2.3×
+  assert.ok(Math.abs(prof.chance - 0.32) < 1e-9);
+  assert.ok(Math.abs(prof.mult - 1.54) < 1e-9);
+  f.healthLost = 1100; // 累计损失 100% → 10 层：50% / 1.9×
   assert.equal(f.getFrenzyLayers(), 10);
   prof = f.getCritProfile();
-  assert.ok(Math.abs(prof.chance - 0.40) < 1e-9);
-  assert.ok(Math.abs(prof.mult - 2.3) < 1e-9);
-  f.healthLost = 2200; // 累计损失 200% → 20 层：60% / 3.1×
+  assert.ok(Math.abs(prof.chance - 0.50) < 1e-9);
+  assert.ok(Math.abs(prof.mult - 1.9) < 1e-9);
+  f.healthLost = 2200; // 累计损失 200% → 20 层：70% / 2.3×
   assert.equal(f.getFrenzyLayers(), 20);
   prof = f.getCritProfile();
-  assert.ok(Math.abs(prof.chance - 0.60) < 1e-9);
-  assert.ok(Math.abs(prof.mult - 3.1) < 1e-9);
+  assert.ok(Math.abs(prof.chance - 0.70) < 1e-9);
+  assert.ok(Math.abs(prof.mult - 2.3) < 1e-9);
   f.healthLost = 99999; // 封顶 20 层
   assert.equal(f.getFrenzyLayers(), 20);
 
-  // 10 层实战：90 攻取上限 90，暴击 0.3 < 0.4 → round(90×2.3)=207
+  // 10 层实战：90 攻取上限 90，暴击 0.3 < 0.5 → round(90×1.9)=171
   f.healthLost = 1100;
   f.health = 1100;
   const b = make('乙', 1200, 100);
@@ -707,9 +739,9 @@ test('狂战士「狂怒」：累计已损失生命永久叠层，最多 20 层'
   b.currentAction = 'pray';
   const { events } = resolveRoundDetailed(f, b, seqRng([0.99, 0.3]));
   assert.equal(events[0].crit, true);
-  assert.equal(events[0].damage, 207);
-  assert.equal(b.health, 1200 - 207);
-  assert.equal(b.healthLost, 207);
+  assert.equal(events[0].damage, 171);
+  assert.equal(b.health, 1200 - 171);
+  assert.equal(b.healthLost, 171);
 });
 
 test('狂怒：受伤累计、回血与买装不掉层，技能伤害也计入', () => {
@@ -859,22 +891,22 @@ test('格挡反击按格挡者特性结算（可暴击、狂怒加成）', () =>
   const a = make('甲', 1200, 100);
   const f = make('狂', 1100, 90, '火球术', 'frenzy');
   f.health = 550;
-  f.healthLost = 1100; // 10 层：暴击率 40%、倍率 2.3
+  f.healthLost = 1100; // 10 层：暴击率 50%、倍率 1.9
   a.currentAction = 'attack';
   f.currentAction = 'block';
-  // 甲：80 不暴击 → 完全格挡（245 > 80? 狂战士 225 基值，80<225）
-  // 狂反击：randInt 0.99 → 90，暴击 0.3 < 0.4 → round(90×2.3)=207
+  // 甲：80 不暴击 → 完全格挡（狂战士 225 基值，80<225）
+  // 狂反击：randInt 0.99 → 90，暴击 0.3 < 0.5 → round(90×1.9)=171
   const { events } = resolveRoundDetailed(a, f, seqRng([0, 0.5, 0.99, 0.3]));
   assert.equal(f.health, 550, '格挡者不掉血');
-  assert.equal(a.health, 1200 - 207);
-  assert.equal(a.healthLost, 207, '格挡反击伤害计入受击者累计已损失生命');
+  assert.equal(a.health, 1200 - 171);
+  assert.equal(a.healthLost, 171, '格挡反击伤害计入受击者累计已损失生命');
   assert.equal(f.healthLost, 1100, '完全格挡不掉血，也不减少已有累计损失');
   const counter = events.find((e) => e.outcome === 'counter');
   assert.ok(counter);
   assert.equal(counter.actor, 1);
   assert.equal(counter.target, 0);
   assert.equal(counter.crit, true);
-  assert.equal(counter.damage, 207);
+  assert.equal(counter.damage, 171);
 });
 
 // ───────── 结构化事件（前端像素战斗舞台演出用） ─────────
@@ -927,7 +959,10 @@ test('事件：技能 / 治疗 / 祈福 / 格挡 / 恢复 都有对应事件', (
   a.currentAction = 'skill';
   b.currentAction = 'block';
   let { events } = resolveRoundDetailed(a, b, seqRng([]));
-  assert.deepEqual(events[0], { type: 'skill', actor: 0, target: 1, skill: '火球术', damage: 160 });
+  assert.deepEqual(events[0], {
+    type: 'skill', actor: 0, target: 1, skill: '火球术', damage: 160,
+    crit: false, critMult: 1, superEffective: false, guardBlessed: false,
+  });
   assert.deepEqual(events[1], { type: 'block', actor: 1 });
 
   // 甲沐浴神光治疗自己（当前 600 → 回复 220）；纯治疗不打断乙恢复
@@ -938,7 +973,9 @@ test('事件：技能 / 治疗 / 祈福 / 格挡 / 恢复 都有对应事件', (
   a.currentAction = 'skill';
   b.currentAction = 'heal';
   ({ events } = resolveRoundDetailed(a, b, seqRng([])));
-  assert.deepEqual(events[0], { type: 'skill', actor: 0, target: 0, skill: '沐浴神光', damage: 0, heal: 220 });
+  assert.deepEqual(events[0], {
+    type: 'skill', actor: 0, target: 0, skill: '沐浴神光', damage: 0, heal: 220, superEffective: false,
+  });
   assert.deepEqual(events[1], { type: 'heal', actor: 1, success: true, value: 250 });
   assert.equal(b.health, 750);
 
@@ -987,5 +1024,121 @@ test('toView 暴露特性状态与初始生命，供前端展示', () => {
   assert.equal(v.trait.name, '狂怒');
   assert.equal(v.trait.stacks, 10);
   assert.equal(v.trait.max_stacks, 20);
-  assert.equal(v.trait.note, '暴击 40% ×2.3');
+  assert.equal(v.trait.note, '暴击 50% ×1.9');
+});
+
+// ───────── 2026-12-20 英雄补强规则 ─────────
+
+test('基础暴击率 30%：普攻暴击判定边界', () => {
+  let a = make('甲', 1200, 100);
+  assert.equal(a.getCritProfile().chance, 0.3, '基础暴击率 20% → 30%');
+
+  // randInt 0.5 → 90；暴击判定 0.29 < 0.3 → 90 × 1.5 = 135
+  let b = make('乙', 1200, 100);
+  a.currentAction = 'attack';
+  b.currentAction = 'pray';
+  resolveRound(a, b, seqRng([0.5, 0.29]));
+  assert.equal(b.health, 1200 - 135);
+
+  // 暴击判定 0.31 > 0.3 → 不暴击 → 90
+  a = make('甲', 1200, 100);
+  b = make('乙', 1200, 100);
+  a.currentAction = 'attack';
+  b.currentAction = 'pray';
+  resolveRound(a, b, seqRng([0.5, 0.31]));
+  assert.equal(b.health, 1200 - 90);
+});
+
+test('战士「铁壁」：每层使自己的格挡反击伤害 +5%', () => {
+  const wall = make('战', 1300, 80, '火球术', 'ironwall');
+  const a = make('甲', 1200, 100);
+  a.currentAction = 'attack';
+  wall.currentAction = 'block';
+  // 甲 100 攻：80 < 245 完全格挡；铁壁先 +1 层（1 层 → 反击伤害 +5%）
+  // 战士反击：ceil(80×80%)=64 → 64 × 1.05 = 67
+  const r = resolveRoundDetailed(a, wall, seqRng([0, 0.5, 0, 0.5]));
+  assert.equal(wall.traitStacks, 1, '完全格挡触发铁壁成长');
+  assert.equal(a.health, 1200 - 67, '格挡反击 64 × 1.05 = 67');
+  assert.ok(r.lines.some((l) => l.includes('铁壁 1 层') && l.includes('反击伤害 +5%')));
+
+  // 已有 4 层再被完全格挡 → 5 层 → 反击伤害 +25%：64 × 1.25 = 80
+  const wall2 = make('战', 1300, 80, '火球术', 'ironwall');
+  wall2.traitStacks = 4;
+  const b = make('乙', 1200, 100);
+  b.currentAction = 'attack';
+  wall2.currentAction = 'block';
+  resolveRoundDetailed(b, wall2, seqRng([0, 0.5, 0, 0.5]));
+  assert.equal(wall2.traitStacks, 5);
+  assert.equal(b.health, 1200 - 80, '格挡反击 64 × 1.25 = 80');
+});
+
+test('圣骑士「守护」：完全格挡成功且敌方攻击触发暴击判定时同样叠加守护', () => {
+  const pal = make('圣', 1200, 85, '火球术', 'guard');
+  const a = make('甲', 1200, 100);
+  a.currentAction = 'attack';
+  pal.currentAction = 'block';
+  // 甲 100 攻：90（暴击 ×1.25 = 113）< 225 完全格挡；暴击判定 0.29 < 0.3
+  const r = resolveRoundDetailed(a, pal, seqRng([0.5, 0.29]));
+  assert.equal(pal.health, 1200, '完全格挡不掉血');
+  assert.equal(pal.traitStacks, 1, '格挡成功也叠加守护');
+  assert.equal(pal.guardBlessed, true, '并获得一次庇佑');
+  assert.ok(r.lines.some((l) => l.includes('完全格挡') && l.includes('庇佑')));
+
+  // 敌方攻击没有触发暴击判定时：不叠加守护
+  const pal2 = make('圣', 1200, 85, '火球术', 'guard');
+  const b = make('乙', 1200, 100);
+  b.currentAction = 'attack';
+  pal2.currentAction = 'block';
+  resolveRoundDetailed(b, pal2, seqRng([0.5, 0.31]));
+  assert.equal(pal2.traitStacks, 0, '没有暴击判定就不叠加守护');
+});
+
+test('法师「奥术专注」：技能 20% 暴击，伤害技能暴击 ×1.5 并可触发圣骑士守护', () => {
+  const mage = make('法', 900, 120, '火球术', 'arcane');
+  assert.equal(mage.getSkillCritChance(), 0.2, '技能基础暴击率 20%');
+  assert.equal(mage.toView().trait.note, '技能 +0% · 技能暴击 20%');
+
+  const pal = make('圣', 1200, 85, '火球术', 'guard');
+  mage.currentAction = 'skill';
+  pal.currentAction = 'pray';
+  // 技能暴击判定 0.19 < 0.2；守护减免 0.25 → ×1.25：160 × 1.25 = 200
+  const r = resolveRoundDetailed(mage, pal, seqRng([0.19]));
+  assert.equal(r.events[0].crit, true);
+  assert.equal(r.events[0].damage, 200);
+  assert.equal(pal.health, 1200 - 200);
+  assert.equal(pal.traitStacks, 1, '技能暴击命中也会触发圣骑士守护');
+  assert.equal(pal.guardBlessed, true, '并获得一次庇佑');
+  assert.ok(r.lines.some((l) => l.includes('暴击') && l.includes('守护削弱')));
+
+  // 每层奥术专注 +4% 技能暴击率
+  mage.traitStacks = 2;
+  assert.equal(mage.getSkillCritChance(), 0.28);
+  assert.equal(mage.toView().trait.note, '技能 +10% · 技能暴击 28%');
+
+  // 非法师英雄没有技能暴击判定
+  assert.equal(make('乙', 900, 120, '火球术').getSkillCritChance(), 0);
+});
+
+test('法师治疗技能暴击称「效果超群」，治疗 ×1.5 且不触发圣骑士守护', () => {
+  const healer = make('法', 900, 120, '沐浴神光', 'arcane');
+  healer.health = 600;
+  const pal = make('圣', 1200, 85, '火球术', 'guard');
+  healer.currentAction = 'skill';
+  pal.currentAction = 'pray';
+  const r = resolveRoundDetailed(healer, pal, seqRng([0.19]));
+  assert.equal(r.events[0].superEffective, true);
+  assert.equal(r.events[0].heal, 330, '220 × 1.5 = 330');
+  assert.equal(healer.health, 600 + 330);
+  assert.equal(pal.traitStacks, 0, '效果超群不触发圣骑士守护');
+  assert.ok(r.lines.some((l) => l.includes('效果超群')));
+
+  // 没有触发暴击时按原量治疗
+  const healer2 = make('法', 900, 120, '沐浴神光', 'arcane');
+  healer2.health = 600;
+  healer2.currentAction = 'skill';
+  const foe = make('乙', 1200, 100);
+  foe.currentAction = 'pray';
+  const r2 = resolveRoundDetailed(healer2, foe, seqRng([0.21]));
+  assert.equal(r2.events[0].superEffective, false);
+  assert.equal(r2.events[0].heal, 220);
 });

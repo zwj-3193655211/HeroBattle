@@ -273,7 +273,7 @@ test('统一人机：完整对局会记录双方观测、合法掩码、购买�
   assert.equal(record.rules.traits.guard.stepReduction, 0.25);
   assert.equal(record.rules.traits.guard.maxStacks, 4);
   assert.equal(record.rules.traits.frenzy.chanceStep, 0.02);
-  assert.equal(record.rules.traits.frenzy.multStep, 0.08);
+  assert.equal(record.rules.traits.frenzy.multStep, 0.04);
   assert.equal(record.rules.featureNames.length, FEATURE_SIZE);
   assert.equal(record.players[0].role, 'human');
   assert.equal(record.players[1].role, 'ai');
@@ -606,7 +606,9 @@ test('大厅页面只保留统一人机入口，不再显示难度或研究模�
   assert.match(html, /穿隙在对手选择格挡时触发（包括完全格挡与势均力敌）/);
   assert.match(html, /未格挡不触发也不叠层/);
   assert.match(html, /每层所受暴击倍率 −0\.25，最多 4 层/);
-  assert.match(html, /每层暴击率 \+2%、暴击倍率 \+0\.08/);
+  assert.match(html, /每层暴击率 \+2%、暴击倍率 \+0\.04/);
+  assert.match(html, /30% 基础暴击率/);
+  assert.match(html, /技能获得 20% 暴击几率、每层再 \+4%/);
   assert.match(app, /if \(name !== 'battle'\) hideResult\(\);/);
   assert.match(app, /hideResult\(\);\s*showScreen\('replay'\);/);
   assert.match(app, /AI 模型/);

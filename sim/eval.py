@@ -75,6 +75,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--opponent-random-buy-rate", type=float, default=0.0)
     p.add_argument("--combos", type=str, default="", help="英雄/技能组合池 JSON；省略时循环覆盖全部 42 种构筑")
     p.add_argument("--model-hero", type=str, default="", help="只评估指定英雄的模型（固定被评估方英雄，对手仍覆盖全部组合）")
+    p.add_argument("--opponent-hero", type=str, default="", help="固定对手模型英雄（仅 --opponent 为模型时有效，用于专精对专精的固定英雄对位）")
     p.add_argument("--combo-explore", type=float, default=-1.0, help="组合池评估时全随机探索比例，-1 表示使用 JSON 内设置")
     p.add_argument("--out", type=str, default="")
     p.add_argument("--node", type=str, default=None)
@@ -259,6 +260,13 @@ def main() -> None:
             if args.model_hero not in meta["heroes"]:
                 raise SystemExit(f"未知的 model-hero：{args.model_hero}")
             model_hero_index = list(meta["heroes"]).index(args.model_hero)
+        opponent_hero_index = None
+        if args.opponent_hero:
+            if opponent_kind != "model":
+                raise SystemExit("--opponent-hero 需要 --opponent 指定模型 checkpoint")
+            if args.opponent_hero not in meta["heroes"]:
+                raise SystemExit(f"未知的 opponent-hero：{args.opponent_hero}")
+            opponent_hero_index = list(meta["heroes"]).index(args.opponent_hero)
         combo_explore = (
             combo_sampler.explore_rate
             if combo_sampler is not None and args.combo_explore < 0
@@ -315,6 +323,10 @@ def main() -> None:
                     model_seat = gid % 2
                     h[model_seat] = int(model_hero_index)
                     s[model_seat] = int(rng.integers(0, skill_count))
+                if opponent_hero_index is not None and gid >= 0:
+                    opponent_seat = 1 - (gid % 2)
+                    h[opponent_seat] = int(opponent_hero_index)
+                    s[opponent_seat] = int(rng.integers(0, skill_count))
                 heroes.append(h)
                 skills.append(s)
             return seeds, heroes, skills, gids
@@ -643,6 +655,7 @@ def main() -> None:
             "combos": args.combos or None,
             "combo_explore": combo_explore if combo_sampler is not None else None,
             "model_hero": args.model_hero or None,
+            "opponent_hero": args.opponent_hero or None,
         },
         "hero_coverage": hero_coverage,
         "combo_coverage": combo_coverage,
