@@ -127,6 +127,7 @@ tests/              node:test 自动化测试（规则 + 联机 + 人机 + 训�
 play.cmd            Windows 双击启动脚本（自动开房主 + 自动内网穿透）
 stop.cmd            Windows 双击关闭脚本（关服务 + 训练 + 穿透，见上文）
 stop-background.ps1 关闭后台进程的脚本本体（支持 -DryRun / -Ports）
+RETRO_RL_PRACTICE.md 强化学习实践复盘（失败归因、停训指标、奖励设计、MoE / 专精 / 规则 / 256×256 探索）
 main.py 等         旧版 Python 终端游戏（保留，可单机运行 python main.py）
 ```
 

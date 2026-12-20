@@ -1,6 +1,6 @@
 # AI 训练交接
 
-更新日期为 2026-12-20。完整实验轨迹和早期结果见 [HANDOFF_SCRATCH_TRAINING.md](D:/HeroBattle/HANDOFF_SCRATCH_TRAINING.md)。
+更新日期为 2026-12-20。完整实验轨迹和早期结果见 [HANDOFF_SCRATCH_TRAINING.md](D:/HeroBattle/HANDOFF_SCRATCH_TRAINING.md)；实践复盘（失败归因、停训指标、奖励设计、MoE / 专精 / 规则 / 256×256 探索）见 [RETRO_RL_PRACTICE.md](D:/HeroBattle/RETRO_RL_PRACTICE.md)。
 
 ## 2026-12-20 英雄补强规则落地（用户拍板的数值方案，已实施）
 
