@@ -6,19 +6,33 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import {
   HeroBattleEnv, ACTION_LIST, NUM_ACTIONS, NUM_ITEMS, FEATURE_SIZE, FEATURE_NAMES,
-  LEGACY_FEATURE_NAMES, makeRng,
+  LEGACY_FEATURE_NAMES, V41_FEATURE_NAMES, MAX_BUYS_PER_ROUND, BUY_SLOT_FEATURE_INDEX,
+  buildFeatures, makeRng,
 } from '../sim/hb-env.mjs';
 
-test('hb-env：reset 固定 seed 可复现，并暴露 41 维特征与动作/购买掩码', () => {
+test('hb-env：reset 固定 seed 可复现，并暴露 96 维特征与动作/购买掩码', () => {
   const e1 = new HeroBattleEnv();
   const e2 = new HeroBattleEnv();
   const o1 = e1.reset({ heroes: [2, 5], skills: [0, 2], seed: 42 });
   const o2 = e2.reset({ heroes: [2, 5], skills: [0, 2], seed: 42 });
   assert.equal(LEGACY_FEATURE_NAMES.length, 39);
-  assert.equal(FEATURE_SIZE, 41);
+  assert.equal(V41_FEATURE_NAMES.length, 41);
+  assert.equal(FEATURE_SIZE, 96);
   assert.equal(FEATURE_NAMES.length, FEATURE_SIZE);
-  assert.deepEqual(FEATURE_NAMES.slice(-2), ['self_skill_ready', 'opp_skill_ready']);
-  assert.deepEqual(FEATURE_NAMES.slice(0, 39), LEGACY_FEATURE_NAMES);
+  assert.equal(FEATURE_NAMES[FEATURE_SIZE - 1], 'self_buy_slot_norm');
+  assert.equal(BUY_SLOT_FEATURE_INDEX, 95);
+  assert.deepEqual(V41_FEATURE_NAMES.slice(-2), ['self_skill_ready', 'opp_skill_ready']);
+  assert.deepEqual(V41_FEATURE_NAMES.slice(0, 39), LEGACY_FEATURE_NAMES);
+  assert.deepEqual(FEATURE_NAMES.slice(0, 41), V41_FEATURE_NAMES);
+  assert.equal(MAX_BUYS_PER_ROUND, 4);
+  for (const name of [
+    'self_last_action_pray', 'opp_last_action_attack',
+    'self_action_rate_skill', 'opp_skill_cast_rate',
+    'self_equip_6', 'opp_equip_8', 'self_buy_count_norm',
+    'self_skill_5', 'opp_skill_0',
+  ]) {
+    assert.ok(FEATURE_NAMES.includes(name), `缺少历史特征 ${name}`);
+  }
   assert.deepEqual(o1.seats[0].features, o2.seats[0].features);
   assert.equal(o1.seats[0].self.hero, '法师');
   assert.equal(o1.seats[1].self.hero, '刺客');
@@ -33,6 +47,67 @@ test('hb-env：reset 固定 seed 可复现，并暴露 41 维特征与动作/购
   assert.equal(r1.seats[0].self.hero, r2.seats[0].self.hero);
   assert.equal(r1.seats[1].self.hero, r2.seats[1].self.hero);
   assert.equal(r1.seats[0].self.skill, r2.seats[0].self.skill);
+});
+
+test('hb-env：行动/购买/技能历史进入双方观测特征', () => {
+  const env = new HeroBattleEnv();
+  // 座位0 法师+火球术(cd2)，座位1 刺客+冰爆(cd1)
+  const initial = env.reset({ heroes: [2, 5], skills: [0, 3], seed: 7 });
+  const f0 = initial.seats[0].features;
+  const f1 = initial.seats[1].features;
+  const idx = (name) => FEATURE_NAMES.indexOf(name);
+  // 回合 1：没有历史
+  for (const name of [
+    'self_last_action_attack', 'self_last_action_pray', 'self_action_rate_block',
+    'self_skill_cast_rate', 'self_equip_0', 'self_buy_count_norm',
+  ]) {
+    assert.equal(f0[idx(name)], 0, `${name} 初始应为 0`);
+  }
+  // 技能 one-hot 在开局即可见
+  assert.equal(f0[idx('self_skill_0')], 1);
+  assert.equal(f0[idx('self_skill_3')], 0);
+  assert.equal(f0[idx('opp_skill_3')], 1, '座位0 能看到对手技能是冰爆');
+  assert.equal(f1[idx('self_skill_3')], 1);
+  assert.equal(f1[idx('self_skill_0')], 0);
+
+  // 座位0 买两把匕首并放技能；座位1 祈福
+  const out = env.step([
+    { action: 'skill', buys: [0, 0] },
+    'pray',
+  ], { compact: true });
+  const s0 = out.obs[0];
+  const s1 = out.obs[1];
+  // 座位0 自身视角
+  assert.equal(s0[idx('self_last_action_skill')], 1);
+  assert.equal(s0[idx('self_action_rate_skill')], 1);
+  assert.equal(s0[idx('self_skill_cast_rate')], 1, '有技能就放 → 1');
+  assert.equal(s0[idx('self_equip_0')], 0.4, '两把匕首 → 2/5');
+  assert.equal(s0[idx('self_buy_count_norm')], 0.4);
+  // 座位0 看到对手上回合祈福、没买装备
+  assert.equal(s0[idx('opp_last_action_pray')], 1);
+  assert.equal(s0[idx('opp_action_rate_pray')], 1);
+  assert.equal(s0[idx('opp_buy_count_norm')], 0);
+  assert.equal(s0[idx('opp_skill_cast_rate')], 0, '对手没放过技能');
+  // 座位1 视角对称
+  assert.equal(s1[idx('opp_last_action_skill')], 1);
+  assert.equal(s1[idx('opp_equip_0')], 0.4);
+  assert.equal(s1[idx('self_last_action_pray')], 1);
+  assert.equal(s1[idx('self_action_rate_pray')], 1);
+  // 第二回合再买一件铁甲并普攻，累计行动占比与购买计数继续更新
+  env.step([{ action: 'attack', buys: [3] }, 'attack']);
+  const next = env.observation().seats[0].features;
+  assert.equal(next[idx('self_last_action_attack')], 1);
+  assert.equal(next[idx('self_action_rate_skill')], 0.5);
+  assert.equal(next[idx('self_action_rate_attack')], 0.5);
+  assert.equal(next[idx('self_equip_3')], 0.2, '一件铁甲 → 1/5');
+  assert.equal(next[idx('self_buy_count_norm')], 0.6, '累计 3 件 → 3/5');
+  // 购买槽位特征：第 0 槽 0，第 k 槽 = k/(MAX_BUYS-1)，夹在 [0,1]
+  const s0F = env.fighters[0];
+  const s1F = env.fighters[1];
+  assert.equal(buildFeatures(s0F, s1F, 1, 0)[BUY_SLOT_FEATURE_INDEX], 0);
+  assert.equal(buildFeatures(s0F, s1F, 1, 2)[BUY_SLOT_FEATURE_INDEX], 2 / 3);
+  assert.equal(buildFeatures(s0F, s1F, 1, 3)[BUY_SLOT_FEATURE_INDEX], 1);
+  assert.equal(buildFeatures(s0F, s1F, 1, 9)[BUY_SLOT_FEATURE_INDEX], 1, '超出夹到 1');
 });
 
 test('hb-env：双方技能可用标记严格由当前实际冷却决定', () => {

@@ -15,7 +15,12 @@ if str(REPO_DIR) not in sys.path:
     sys.path.insert(0, str(REPO_DIR))
 
 from sim.bridge import WorkerBridge
-from sim.ppo_model import ActorCritic, load_checkpoint
+from sim.ppo_model import (
+    ActorCritic,
+    checkpoint_buy_mode,
+    checkpoint_max_buys,
+    load_checkpoint,
+)
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -92,12 +97,15 @@ def main() -> None:
         "actions": meta["actions"],
         "items": meta["items"],
         "architecture": architecture,
+        "buy_mode": checkpoint_buy_mode(payload),
+        "max_buys": checkpoint_max_buys(payload),
         "trunk": [linear_json(layer, args.precision) for layer in trunk_layers],
         "inference": {
             "temperature": args.temperature,
             "random_action_rate": args.random_action_rate,
             "random_buy_rate": args.random_buy_rate,
             "buy_none_index": 0,
+            "max_buys": checkpoint_max_buys(payload),
         },
         "source": {
             "checkpoint": str(Path(args.checkpoint)),

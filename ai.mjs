@@ -5,9 +5,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ACTIONS, EQUIPMENT_POOL, HERO_POOL, SKILL_LIST } from './game.mjs';
 import {
+  BUY_SLOT_FEATURE_INDEX,
   FEATURE_NAMES,
   FEATURE_SIZE,
   LEGACY_FEATURE_NAMES,
+  MAX_BUYS_PER_ROUND,
+  V41_FEATURE_NAMES,
   buildActionMask,
   buildFeatures,
 } from './sim/hb-env.mjs';
@@ -274,8 +277,9 @@ export function validateAiPolicy(policy) {
     throw new Error('AI 权重格式不受支持');
   }
   const currentFeatures = sameArray(policy.feature_names, FEATURE_NAMES);
+  const v41Features = sameArray(policy.feature_names, V41_FEATURE_NAMES);
   const legacyFeatures = sameArray(policy.feature_names, LEGACY_FEATURE_NAMES);
-  if (!currentFeatures && !legacyFeatures) {
+  if (!currentFeatures && !v41Features && !legacyFeatures) {
     throw new Error('AI 权重特征顺序与当前环境不一致');
   }
   if (!sameArray(policy.actions, ACTIONS)) {
@@ -605,6 +609,8 @@ export function chooseAiMove({
       actionIndex,
       buyIndex: buyChoice === 0 ? -1 : buyChoice - 1,
       buyChoice,
+      buyChoices: [buyChoice],
+      buyIndices: buyChoice === 0 ? [] : [buyChoice - 1],
       policyId: null,
       fallback: true,
       features,
@@ -645,6 +651,10 @@ export function chooseAiMove({
   const logits = policyLogits(loaded, features);
   const actionProbabilities = maskedProbabilities(logits.action, actionMask, temperature);
   const buyProbabilities = maskedProbabilities(logits.buy, buyMask, temperature);
+  const buyMode = loaded.buy_mode === 'sequence' ? 'sequence' : 'single';
+  const maxBuys = buyMode === 'sequence'
+    ? Math.max(1, Math.min(MAX_BUYS_PER_ROUND, Number(loaded.max_buys) || MAX_BUYS_PER_ROUND))
+    : 1;
 
   let actionIndex;
   let actionRandomized = false;
@@ -655,13 +665,43 @@ export function chooseAiMove({
     actionIndex = sampleFromProbs(actionProbabilities, rng);
   }
 
-  let buyChoice;
+  // 购买序列：每个 token 从 0（停止/不买）或买得起的装备中选择；买下一件后按剩余金币收紧掩码，
+  // 并把观测里的 self_buy_slot_norm 改成当前槽位，让购买头区分“第一件”和“下一件”。
+  let remainingGold = Number.isFinite(self.gold) ? self.gold : null;
   let buyRandomized = false;
-  if (rng() < randomBuyRate) {
-    buyRandomized = true;
-    buyChoice = randomFromMask(buyMask, rng);
-  } else {
-    buyChoice = sampleFromProbs(buyProbabilities, rng);
+  let buyChoice = 0;
+  const buyChoices = [];
+  const buyIndices = [];
+  const slotScale = Math.max(1, maxBuys - 1);
+  for (let slot = 0; slot < maxBuys; slot += 1) {
+    let slotMask = buyMask;
+    if (slot > 0 && remainingGold !== null) {
+      slotMask = [1, ...EQUIPMENT_POOL.map((item) => (remainingGold >= item.price ? 1 : 0))];
+    }
+    let slotBuyLogits = logits.buy;
+    if (slot > 0 && buyMode === 'sequence' && BUY_SLOT_FEATURE_INDEX >= 0) {
+      const slotFeatures = [...features];
+      slotFeatures[BUY_SLOT_FEATURE_INDEX] = slot / slotScale;
+      slotBuyLogits = policyLogits(loaded, slotFeatures).buy;
+    }
+    const slotProbabilities = slot === 0
+      ? buyProbabilities
+      : maskedProbabilities(slotBuyLogits, slotMask, temperature);
+    let choice;
+    if (slot === 0 && rng() < randomBuyRate) {
+      buyRandomized = true;
+      choice = randomFromMask(slotMask, rng);
+    } else {
+      choice = sampleFromProbs(slotProbabilities, rng);
+    }
+    if (slot === 0) buyChoice = choice;
+    buyChoices.push(choice);
+    if (choice === 0) break;
+    const itemIndex = choice - 1;
+    buyIndices.push(itemIndex);
+    if (remainingGold !== null) {
+      remainingGold -= EQUIPMENT_POOL[itemIndex].price;
+    }
   }
   const legalActionCount = Math.max(1, actionMask.reduce((sum, value) => sum + (value ? 1 : 0), 0));
   const legalBuyCount = Math.max(1, buyMask.reduce((sum, value) => sum + (value ? 1 : 0), 0));
@@ -675,6 +715,8 @@ export function chooseAiMove({
     actionIndex,
     buyIndex: buyChoice === 0 ? -1 : buyChoice - 1,
     buyChoice,
+    buyChoices,
+    buyIndices,
     policyId: loaded.id,
     fallback,
     features: [...features],

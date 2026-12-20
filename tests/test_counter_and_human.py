@@ -9,6 +9,7 @@ from unittest.mock import patch
 import numpy as np
 
 from sim.human_data import load_human_dataset, normalize_features
+from sim.observation_schema import FEATURE_SIZE
 from sim.scripted_counter import (
     ATTACK,
     BLOCK,
@@ -117,7 +118,7 @@ class HumanDataTest(unittest.TestCase):
             }
         }
         normalized = normalize_features(features, state)
-        self.assertEqual(normalized.shape, (41,))
+        self.assertEqual(normalized.shape, (FEATURE_SIZE,))
         self.assertAlmostEqual(float(normalized[7]), 220.0 / 250.0, places=6)
         self.assertAlmostEqual(float(normalized[11]), 3 / 20, places=6)
         self.assertAlmostEqual(float(normalized[9]), 0.36, places=6)
@@ -128,7 +129,7 @@ class HumanDataTest(unittest.TestCase):
         features[4] = 0.2
         features[23] = 0.0
         normalized = normalize_features(features, None)
-        self.assertEqual(normalized.shape, (41,))
+        self.assertEqual(normalized.shape, (FEATURE_SIZE,))
         self.assertEqual(float(normalized[39]), 0.0)
         self.assertEqual(float(normalized[40]), 1.0)
 
@@ -278,8 +279,8 @@ class HumanDataTest(unittest.TestCase):
             dataset = load_human_dataset(path, legacy_weight=0.35)
         self.assertEqual(dataset.n_action, 1)
         self.assertEqual(dataset.n_buy, 1)
-        self.assertEqual(dataset.action_obs.shape, (1, 41))
-        self.assertEqual(dataset.buy_obs.shape, (1, 41))
+        self.assertEqual(dataset.action_obs.shape, (1, FEATURE_SIZE))
+        self.assertEqual(dataset.buy_obs.shape, (1, FEATURE_SIZE))
         self.assertAlmostEqual(float(dataset.action_weight[0]), 0.35)
         self.assertEqual(int(dataset.action_label[0]), 4)
         self.assertEqual(int(dataset.buy_label[0]), 2)

@@ -68,6 +68,8 @@ def save_checkpoint(
     items: list[str],
     update: int = 0,
     metadata: dict[str, Any] | None = None,
+    buy_mode: str = "sequence",
+    max_buys: int = 4,
 ) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -78,10 +80,28 @@ def save_checkpoint(
         "actions": list(actions),
         "items": list(items),
         "update": int(update),
+        "buy_mode": str(buy_mode),
+        "max_buys": int(max_buys),
         "metadata": metadata or {},
         "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
     }
     torch.save(payload, path)
+
+
+def checkpoint_buy_mode(payload: dict[str, Any]) -> str:
+    """旧 checkpoint 没有 buy_mode 字段，按单次购买（single）处理。"""
+    mode = payload.get("buy_mode")
+    return "sequence" if mode == "sequence" else "single"
+
+
+def checkpoint_max_buys(payload: dict[str, Any]) -> int:
+    if checkpoint_buy_mode(payload) != "sequence":
+        return 1
+    try:
+        value = int(payload.get("max_buys", 4))
+    except (TypeError, ValueError):
+        value = 4
+    return max(1, value)
 
 
 def load_checkpoint(path: str | Path, map_location: str | torch.device = "cpu") -> tuple[ActorCritic, dict[str, Any]]:
@@ -114,8 +134,7 @@ def adapt_checkpoint_to_features(
     source_names = list(payload.get("feature_names") or [])
     target_names = list(target_feature_names)
     config = dict(payload["config"])
-    if config.get("arch") == "moe":
-        raise ValueError("MoE checkpoint 暂不支持特征迁移，请使用同特征版本的权重")
+    is_moe = config.get("arch") == "moe"
     source_input = int(config["obs_dim"])
     if len(source_names) != source_input:
         raise ValueError("源 checkpoint 的特征名数量与 obs_dim 不一致")
@@ -124,9 +143,8 @@ def adapt_checkpoint_to_features(
     if len(set(target_names)) != len(target_names):
         raise ValueError("目标特征名有重复")
     if source_names == target_names:
-        model = ActorCritic(**config)
-        model.load_state_dict(payload["state_dict"])
-        return model, dict(payload), []
+        model, loaded = _build_model_from_payload(payload)
+        return model, loaded, []
 
     missing = [name for name in source_names if name not in target_names]
     if missing:
@@ -137,11 +155,16 @@ def adapt_checkpoint_to_features(
 
     source_state = payload["state_dict"]
     hidden_sizes = tuple(config.get("hidden_sizes") or ())
-    input_weight_keys = (
-        ("trunk.0.weight",)
-        if hidden_sizes
-        else ("action_head.weight", "buy_head.weight", "value_head.weight")
-    )
+    if is_moe:
+        if not hidden_sizes:
+            raise ValueError("MoE checkpoint 缺少主干隐藏层，无法迁移输入特征")
+        input_weight_keys = ("trunk.0.weight",)
+    else:
+        input_weight_keys = (
+            ("trunk.0.weight",)
+            if hidden_sizes
+            else ("action_head.weight", "buy_head.weight", "value_head.weight")
+        )
     source_index = {name: index for index, name in enumerate(source_names)}
     new_state = dict(source_state)
     for key in input_weight_keys:
@@ -160,17 +183,35 @@ def adapt_checkpoint_to_features(
 
     new_config = dict(config)
     new_config["obs_dim"] = target_input
-    model = ActorCritic(**new_config)
-    model.load_state_dict(new_state)
-
-    added = [name for name in target_names if name not in source_index]
     new_payload = dict(payload)
     new_payload["config"] = new_config
     new_payload["feature_names"] = target_names
     new_payload["state_dict"] = new_state
+    added = [name for name in target_names if name not in source_index]
     new_payload["metadata"] = {
         **dict(payload.get("metadata") or {}),
         "migrated_from_feature_names": source_names,
         "migrated_added_features": added,
     }
-    return model, new_payload, added
+    model, loaded = _build_model_from_payload(new_payload)
+
+    return model, loaded, added
+
+
+def _build_model_from_payload(
+    payload: dict[str, Any],
+) -> tuple[ActorCritic, dict[str, Any]]:
+    config = dict(payload["config"])
+    if config.get("arch") == "moe":
+        from sim.moe_model import MoEActorCritic
+
+        model = MoEActorCritic.from_config(config)
+    else:
+        model = ActorCritic(
+            obs_dim=config["obs_dim"],
+            action_dim=config["action_dim"],
+            buy_dim=config["buy_dim"],
+            hidden_sizes=config.get("hidden_sizes", [128, 128]),
+        )
+    model.load_state_dict(payload["state_dict"])
+    return model, dict(payload)

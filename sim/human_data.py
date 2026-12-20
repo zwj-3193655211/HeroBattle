@@ -6,7 +6,7 @@
 历史记录产生于多个规则版本，包括治疗 240、旧穿隙/旧狂怒，以及“穿隙不加攻击”
 的上一版。这里不丢弃它们，而是利用记录里的原始 ``state`` 重新计算受规则变化
 影响的 39 维前缀特征；它们仍按低权重参与训练，避免旧规则特征与当前环境错位。
-旧记录会补齐末尾两个 ``skill_ready`` 标记，升级到当前 41 维布局。
+旧记录经 ``upgrade_observation`` 补齐技能可用标记并零填历史/槽位特征，升级到当前 96 维布局。
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ def normalize_features(
     feature_size: int = FEATURE_SIZE,
     recorded_graze_attack_step: float = CURRENT_GRAZE_ATTACK_STEP,
 ) -> np.ndarray:
-    """把记录的特征校正到当前 41 维编码；缺少 state 时保留原特征值。
+    """把记录的特征校正到当前 96 维编码；缺少 state 时保留原特征值。
 
     ``recorded_graze_attack_step`` 是样本产生时穿隙每层提供的攻击力。旧样本为 0、1 或 2；
     当前规则为 3，用于补齐旧观测中尚未计入的攻击力特征。

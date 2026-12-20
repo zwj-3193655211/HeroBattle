@@ -21,6 +21,7 @@ import {
   specialistHeroIndex,
   unifiedAiPolicyOrder,
   updateRuleAiState,
+  validateAiPolicy,
 } from '../ai.mjs';
 import {
   ACTIONS,
@@ -148,6 +149,57 @@ test('AI：最后两回合的祈福被掩码，随机池中的模型都不会选
     assert.equal(last.actionMask[ACTIONS.indexOf('pray')], 0);
     assert.notEqual(last.action, 'pray');
   }
+});
+
+test('AI：sequence 权重按剩余金币连续购买，最多 max_buys 件', () => {
+  const base = loadAiPolicy('normal');
+  const buyBias = new Array(EQUIPMENT_POOL.length + 1).fill(-10000);
+  buyBias[0] = 0;
+  buyBias[1] = 10000; // 强选匕首（0 号装备，120 金）
+  const sequencePolicy = {
+    ...base,
+    buy_mode: 'sequence',
+    max_buys: 3,
+    inference: {
+      ...base.inference,
+      temperature: 0.05,
+      random_action_rate: 0,
+      random_buy_rate: 0,
+    },
+    heads: {
+      ...base.heads,
+      buy: { ...base.heads.buy, bias: buyBias },
+    },
+  };
+  validateAiPolicy(sequencePolicy);
+
+  const opp = createFighter(0, 0);
+  const rich = createFighter(3, 0);
+  rich.gold = 1000;
+  const richChoice = chooseAiMove({
+    difficulty: 'hard',
+    self: rich,
+    opp,
+    round: 1,
+    policy: sequencePolicy,
+    rng: makeRng(5),
+  });
+  assert.deepEqual(richChoice.buyIndices, [0, 0, 0], '金币充足时买满 max_buys 件');
+  assert.equal(richChoice.buyIndex, 0);
+  assert.equal(richChoice.buyChoice, 1);
+  assert.equal(richChoice.features.length, FEATURE_SIZE);
+
+  const poor = createFighter(3, 0);
+  poor.gold = 250; // 只能买两把匕首（240），第三槽位掩码只剩停止
+  const poorChoice = chooseAiMove({
+    difficulty: 'hard',
+    self: poor,
+    opp,
+    round: 1,
+    policy: sequencePolicy,
+    rng: makeRng(5),
+  });
+  assert.deepEqual(poorChoice.buyIndices, [0, 0]);
 });
 
 test('AI：实验决策返回可供真人偏好分析使用的观测、掩码与概率', () => {

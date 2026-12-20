@@ -22,7 +22,7 @@ from typing import Any
 
 import numpy as np
 import torch
-from torch.distributions import kl_divergence
+from torch.distributions import Categorical, kl_divergence
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 if str(REPO_DIR) not in sys.path:
@@ -30,9 +30,15 @@ if str(REPO_DIR) not in sys.path:
 
 from sim.bridge import WorkerBridge
 from sim.combos import load_combo_sampler
+from sim.multibuy import (
+    sample_actions_and_buys,
+    sequence_slot_masks,
+    unpack_gold,
+)
 from sim.ppo_model import (
     ActorCritic,
     adapt_checkpoint_to_features,
+    checkpoint_max_buys,
     load_checkpoint,
     save_checkpoint,
 )
@@ -285,6 +291,54 @@ def anchor_policy_kl(
     )
 
 
+def sequence_buy_logprob_entropy(
+    buy_logits_slots: torch.Tensor,
+    slot_masks: torch.Tensor,
+    tokens: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """按每个购买槽位的掩码求 logp 与熵；buy_logits_slots 形状 (B, S, buy_dim)。"""
+    masked = buy_logits_slots.masked_fill(slot_masks <= 0.5, -1e9)
+    dist = Categorical(logits=masked)
+    return dist.log_prob(tokens.clamp(min=0)), dist.entropy()
+
+
+def anchor_policy_kl_sequence(
+    policy: ActorCritic,
+    anchor: ActorCritic,
+    slot_obs: torch.Tensor,
+    action_mask: torch.Tensor,
+    slot_masks: torch.Tensor,
+    valid: torch.Tensor,
+    tokens: torch.Tensor,
+) -> torch.Tensor:
+    """动作 + 多购买序列相对固定 anchor 的平均 KL；slot_obs 形状 (B, S, obs_dim)。"""
+    batch, slots, obs_dim = slot_obs.shape
+    flat = slot_obs.reshape(-1, obs_dim)
+    policy_action_flat, policy_buy_flat, _ = policy(flat)
+    with torch.no_grad():
+        anchor_action_flat, anchor_buy_flat, _ = anchor(flat)
+    policy_action_logits = policy_action_flat.view(batch, slots, -1)[:, 0, :]
+    policy_buy_logits = policy_buy_flat.view(batch, slots, -1)
+    anchor_action_logits = anchor_action_flat.view(batch, slots, -1)[:, 0, :]
+    anchor_buy_logits = anchor_buy_flat.view(batch, slots, -1)
+
+    policy_a, _ = policy.masked_distributions(
+        policy_action_logits, policy_buy_logits[:, 0, :], action_mask, slot_masks[:, 0, :]
+    )
+    anchor_a, _ = anchor.masked_distributions(
+        anchor_action_logits, anchor_buy_logits[:, 0, :], action_mask, slot_masks[:, 0, :]
+    )
+    action_kl = kl_divergence(anchor_a, policy_a).mean()
+
+    mask = slot_masks <= 0.5
+    policy_b = Categorical(logits=policy_buy_logits.masked_fill(mask, -1e9))
+    anchor_b = Categorical(logits=anchor_buy_logits.masked_fill(mask, -1e9))
+    valid_f = valid.float()
+    denom = valid_f.sum(dim=1).clamp(min=1.0)
+    buy_kl = (kl_divergence(anchor_b, policy_b) * valid_f).sum(dim=1) / denom
+    return action_kl + buy_kl.mean()
+
+
 def sample_opponent_id(
     pool: list[ActorCritic],
     rng: np.random.Generator,
@@ -341,6 +395,15 @@ def main() -> None:
         item_names = meta["items"]
         num_actions = int(meta["num_actions"])
         num_items = int(meta["num_items"])
+        max_buys = max(1, int(meta.get("max_buys_per_round", 4)))
+        slot_index = (
+            feature_names.index("self_buy_slot_norm")
+            if "self_buy_slot_norm" in feature_names
+            else -1
+        )
+        prices = np.asarray(
+            [int(item["price"]) for item in meta["equipment"]], dtype=np.int64
+        )
         combo_sampler = load_combo_sampler(args.combos, meta["heroes"], meta["skills"])
         specialist_hero_index = None
         if args.specialist_hero:
@@ -460,6 +523,7 @@ def main() -> None:
             if start_update < 0:
                 start_update = int(payload.get("update", 0))
         hard_opponent_model = None
+        hard_opponent_max_buys = 1
         if args.hard_opponent:
             hard_opponent_model, hard_payload = load_checkpoint(
                 args.hard_opponent, map_location="cpu"
@@ -474,6 +538,7 @@ def main() -> None:
                 raise SystemExit(
                     f"固定困难对手结构不兼容：{hard_opponent_model.config()} != {policy.config()}"
                 )
+            hard_opponent_max_buys = checkpoint_max_buys(hard_payload)
             hard_opponent_model = frozen_copy(hard_opponent_model.to(device))
         policy_anchor = None
         if args.policy_kl > 0.0:
@@ -523,10 +588,13 @@ def main() -> None:
             items=item_names,
             update=start_update,
             metadata={"seed": args.seed, "resume": args.resume or None},
+            buy_mode="sequence",
+            max_buys=max_buys,
         )
 
         n = args.envs
         opponent_pool: list[ActorCritic] = []
+        opponent_pool_max_buys: list[int] = []
         for anchor_path in args.anchors:
             anchor_model, anchor_payload = load_checkpoint(
                 anchor_path, map_location="cpu"
@@ -541,6 +609,7 @@ def main() -> None:
                 # 对手只作陪练，不要求与 learner 同构（如普通模型 vs MoE），但输入输出维度必须一致
                 raise SystemExit(f"anchor 结构不兼容：{anchor_path}")
             opponent_pool.append(frozen_copy(anchor_model.to(device)))
+            opponent_pool_max_buys.append(checkpoint_max_buys(anchor_payload))
         anchor_count = len(opponent_pool)
         print(
             f"续训起点={start_update} 锚点={anchor_count} 最近快照上限={args.pool_size}",
@@ -615,7 +684,9 @@ def main() -> None:
 
         opp_ids = sample_opp_ids(n)
         initial_reset = make_reset_kwargs(n, opp_ids)
-        obs_pair, action_pair, buy_pair = unpack_results(bridge.vec_reset(**initial_reset)["results"])
+        initial_results = bridge.vec_reset(**initial_reset)["results"]
+        obs_pair, action_pair, buy_pair = unpack_results(initial_results)
+        gold_pair = unpack_gold(initial_results)
         active_heroes = np.zeros((n, 2), dtype=np.int64)
         active_skills = np.zeros((n, 2), dtype=np.int64)
         if "heroes" in initial_reset:
@@ -645,12 +716,13 @@ def main() -> None:
         for local_update in range(1, args.updates + 1):
             update = start_update + local_update
             policy.eval()
-            (obs_buf, action_mask_buf, buy_mask_buf, action_buf, buy_buf,
-             logp_buf, value_buf, reward_buf, done_buf) = ([] for _ in range(9))
+            (obs_buf, action_mask_buf, buy_mask_buf, gold_buf, action_buf, buy_token_buf,
+             logp_buf, value_buf, reward_buf, done_buf) = ([] for _ in range(10))
             batch_wins = batch_losses = batch_draws = 0
             batch_rounds: list[int] = []
             batch_returns: list[float] = []
             buy_count = 0
+            buy_any = 0
             steps_per_update = max(1, math.ceil(args.horizon / n))
 
             with torch.no_grad():
@@ -659,19 +731,40 @@ def main() -> None:
                     obs_l_np = obs_pair[row, learner_seats]
                     am_l_np = action_pair[row, learner_seats]
                     bm_l_np = buy_pair[row, learner_seats]
+                    gold_l_np = gold_pair[row, learner_seats]
 
                     obs_l = torch.from_numpy(obs_l_np).to(device)
                     am_l = torch.from_numpy(am_l_np).to(device)
-                    bm_l = torch.from_numpy(bm_l_np).to(device)
 
-                    action_l, buy_l, logp_l, value_l = sample_policy(policy, obs_l, am_l, bm_l)
+                    learner_sample = sample_actions_and_buys(
+                        policy,
+                        obs_l,
+                        am_l,
+                        bm_l_np,
+                        gold_l_np,
+                        prices,
+                        max_buys,
+                        slot_index=slot_index,
+                    )
+                    action_l = learner_sample["action"]
+                    buy_tokens_l = learner_sample["tokens"]
+                    learner_buys = learner_sample["items"]
+                    logp_l = learner_sample["logp"]
+                    value_l = learner_sample["value"]
 
                     opp_action = np.zeros(n, dtype=np.int64)
-                    opp_buy = np.zeros(n, dtype=np.int64)
+                    opp_buy_map: dict[int, list[int]] = {}
                     opp_steps = 1 - learner_seats
                     obs_o_np = obs_pair[row, opp_steps]
                     am_o_np = action_pair[row, opp_steps]
                     bm_o_np = buy_pair[row, opp_steps]
+                    gold_o_np = gold_pair[row, opp_steps]
+
+                    def set_single_buys(buy_choices: np.ndarray, env_indices: np.ndarray) -> None:
+                        for k, env_index in enumerate(env_indices):
+                            choice = int(buy_choices[k])
+                            if choice > 0:
+                                opp_buy_map[int(env_index)] = [choice - 1]
 
                     # 祈福规则教师陪练
                     teacher_idx = np.flatnonzero(opp_ids == -2)
@@ -688,31 +781,35 @@ def main() -> None:
                             rng,
                         )
                         opp_action[teacher_idx] = ta
-                        opp_buy[teacher_idx] = tb
+                        set_single_buys(tb, teacher_idx)
 
                     hard_idx = np.flatnonzero(opp_ids == -3)
                     if hard_idx.size:
                         if hard_opponent_model is None:
                             raise RuntimeError("抽到了固定困难对手，但未加载模型")
-                        ha, hb, _, _ = sample_policy(
+                        sample = sample_actions_and_buys(
                             hard_opponent_model,
                             torch.from_numpy(obs_o_np[hard_idx]).to(device),
                             torch.from_numpy(am_o_np[hard_idx]).to(device),
-                            torch.from_numpy(bm_o_np[hard_idx]).to(device),
+                            bm_o_np[hard_idx],
+                            gold_o_np[hard_idx],
+                            prices,
+                            hard_opponent_max_buys,
+                            slot_index=slot_index,
                             temperature=args.hard_opponent_temperature,
                         )
-                        opp_action[hard_idx] = ha
-                        opp_buy[hard_idx] = hb
+                        opp_action[hard_idx] = sample["action"]
+                        for k, env_index in enumerate(hard_idx):
+                            opp_buy_map[int(env_index)] = sample["items"][k]
 
                     # 随机基线
                     rand_idx = np.flatnonzero(opp_ids == -1)
                     if rand_idx.size:
                         ra, rb = random_opponent_actions(am_o_np[rand_idx], bm_o_np[rand_idx], rng)
                         opp_action[rand_idx] = ra
-                        opp_buy[rand_idx] = rb
+                        set_single_buys(rb, rand_idx)
 
                     # 狂战士规则对手（可一次购买多件）
-                    rule_buy_map: dict[int, list[int]] = {}
                     rule_idx = np.flatnonzero(opp_ids == -4)
                     if rule_idx.size:
                         rule_action, rule_buys = scripted_berserker_actions(
@@ -725,7 +822,9 @@ def main() -> None:
                         )
                         opp_action[rule_idx] = rule_action
                         for position, env_index in enumerate(rule_idx):
-                            rule_buy_map[int(env_index)] = rule_buys[position]
+                            opp_buy_map[int(env_index)] = [
+                                int(item) for item in rule_buys[position]
+                            ]
 
                     # 历史快照按模型分组批量推理
                     model_opp_ids = np.unique(opp_ids[opp_ids >= 0])
@@ -733,27 +832,37 @@ def main() -> None:
                         idxs = np.flatnonzero(opp_ids == oid)
                         obs_o = torch.from_numpy(obs_o_np[idxs]).to(device)
                         am_o = torch.from_numpy(am_o_np[idxs]).to(device)
-                        bm_o = torch.from_numpy(bm_o_np[idxs]).to(device)
-                        oa, ob, _, _ = sample_policy(opponent_pool[int(oid)], obs_o, am_o, bm_o)
-                        opp_action[idxs] = oa
-                        opp_buy[idxs] = ob
+                        sample = sample_actions_and_buys(
+                            opponent_pool[int(oid)],
+                            obs_o,
+                            am_o,
+                            bm_o_np[idxs],
+                            gold_o_np[idxs],
+                            prices,
+                            opponent_pool_max_buys[int(oid)],
+                            slot_index=slot_index,
+                        )
+                        opp_action[idxs] = sample["action"]
+                        for k, env_index in enumerate(idxs):
+                            opp_buy_map[int(env_index)] = sample["items"][k]
 
                     obs_buf.append(obs_l_np.copy())
                     action_mask_buf.append(am_l_np.copy())
                     buy_mask_buf.append(bm_l_np.copy())
+                    gold_buf.append(gold_l_np.copy())
                     action_buf.append(action_l.copy())
-                    buy_buf.append(buy_l.copy())
+                    buy_token_buf.append(buy_tokens_l.copy())
                     logp_buf.append(logp_l.copy())
                     value_buf.append(value_l.copy())
-                    buy_count += int(np.count_nonzero(buy_l))
+                    buy_count += int(sum(len(buys) for buys in learner_buys))
+                    buy_any += int(sum(1 for buys in learner_buys if buys))
 
                     actions_batch: list[list[Any]] = []
                     for i in range(n):
-                        la = compact_action(action_l[i], buy_l[i], action_names)
-                        if i in rule_buy_map:
-                            oa = compact_action_buys(opp_action[i], rule_buy_map[i], action_names)
-                        else:
-                            oa = compact_action(opp_action[i], opp_buy[i], action_names)
+                        la = compact_action_buys(action_l[i], learner_buys[i], action_names)
+                        oa = compact_action_buys(
+                            opp_action[i], opp_buy_map.get(i, []), action_names
+                        )
                         actions_batch.append([la, oa] if learner_seats[i] == 0 else [oa, la])
 
                     stepped = bridge.vec_step(
@@ -780,6 +889,7 @@ def main() -> None:
                     obs_pair[:] = new_obs
                     action_pair[:] = new_action_mask
                     buy_pair[:] = new_buy_mask
+                    gold_pair[:] = unpack_gold(results)
                     episode_rounds += 1
 
                     done_indices = np.flatnonzero(dones > 0.5)
@@ -813,10 +923,12 @@ def main() -> None:
                             **reset_kwargs,
                         )["results"]
                         r_obs, r_am, r_bm = unpack_results(reset_results)
+                        r_gold = unpack_gold(reset_results)
                         for k, env_idx in enumerate(done_indices):
                             obs_pair[env_idx] = r_obs[k]
                             action_pair[env_idx] = r_am[k]
                             buy_pair[env_idx] = r_bm[k]
+                            gold_pair[env_idx] = r_gold[k]
                             if "heroes" in reset_kwargs:
                                 active_heroes[env_idx] = np.asarray(
                                     reset_kwargs["heroes"][k], dtype=np.int64
@@ -861,7 +973,17 @@ def main() -> None:
             am_flat = torch.from_numpy(np.stack(action_mask_buf).reshape(-1, num_actions)).to(device)
             bm_flat = torch.from_numpy(np.stack(buy_mask_buf).reshape(-1, num_items + 1)).to(device)
             act_flat = torch.from_numpy(np.stack(action_buf).reshape(-1)).to(device)
-            buy_flat = torch.from_numpy(np.stack(buy_buf).reshape(-1)).to(device)
+            tokens_np = np.stack(buy_token_buf).reshape(-1, max_buys)
+            gold_np = np.stack(gold_buf).reshape(-1)
+            bm_np = np.stack(buy_mask_buf).reshape(-1, num_items + 1)
+            slot_masks_np, valid_np = sequence_slot_masks(bm_np, gold_np, tokens_np, prices)
+            tokens_flat = torch.from_numpy(tokens_np).to(device)
+            slot_masks_flat = torch.from_numpy(slot_masks_np).to(device)
+            valid_flat = torch.from_numpy(valid_np.astype(np.float32)).to(device)
+            slot_obs_all = obs_flat.unsqueeze(1).expand(-1, max_buys, -1).clone()
+            if slot_index >= 0 and max_buys > 1:
+                for slot_no in range(1, max_buys):
+                    slot_obs_all[:, slot_no, slot_index] = slot_no / (max_buys - 1)
             old_logp_flat = torch.from_numpy(np.stack(logp_buf).reshape(-1)).to(device)
             adv_flat = torch.from_numpy(advantages.reshape(-1)).to(device)
             ret_flat = torch.from_numpy(returns.reshape(-1)).to(device)
@@ -886,25 +1008,44 @@ def main() -> None:
                 perm = torch.randperm(batch_size, device=device)
                 for start in range(0, batch_size, mb_size):
                     idx = perm[start:start + mb_size]
-                    action_logits, buy_logits, new_values = policy(obs_flat[idx])
-                    dist_a, dist_b = policy.masked_distributions(
-                        action_logits, buy_logits, am_flat[idx], bm_flat[idx]
+                    slot_obs_batch = slot_obs_all[idx]
+                    batch_obs = int(idx.shape[0])
+                    slot_action_logits, slot_buy_logits, slot_values = policy(
+                        slot_obs_batch.reshape(-1, policy.obs_dim)
                     )
-                    new_logp = dist_a.log_prob(act_flat[idx]) + dist_b.log_prob(buy_flat[idx])
+                    action_logits = slot_action_logits.view(batch_obs, max_buys, -1)[:, 0, :]
+                    buy_logits_slots = slot_buy_logits.view(batch_obs, max_buys, -1)
+                    new_values = slot_values.view(batch_obs, max_buys)[:, 0]
+                    dist_a, _ = policy.masked_distributions(
+                        action_logits, buy_logits_slots[:, 0, :], am_flat[idx], bm_flat[idx]
+                    )
+                    buy_logp, buy_entropy_slots = sequence_buy_logprob_entropy(
+                        buy_logits_slots,
+                        slot_masks_flat[idx],
+                        tokens_flat[idx],
+                    )
+                    valid_f = valid_flat[idx]
+                    slot_denom = valid_f.sum(dim=1).clamp(min=1.0)
+                    new_logp = dist_a.log_prob(act_flat[idx]) + (
+                        buy_logp * valid_f
+                    ).sum(dim=1)
                     log_ratio = new_logp - old_logp_flat[idx]
                     ratio = log_ratio.exp()
                     surr1 = ratio * adv_flat[idx]
                     surr2 = ratio.clamp(1.0 - args.clip, 1.0 + args.clip) * adv_flat[idx]
                     policy_loss = -torch.min(surr1, surr2).mean()
                     value_loss = 0.5 * (new_values - ret_flat[idx]).pow(2).mean()
-                    entropy = dist_a.entropy().mean() + dist_b.entropy().mean()
+                    buy_entropy = ((buy_entropy_slots * valid_f).sum(dim=1) / slot_denom).mean()
+                    entropy = dist_a.entropy().mean() + buy_entropy
                     if policy_anchor is not None:
-                        anchor_kl = anchor_policy_kl(
+                        anchor_kl = anchor_policy_kl_sequence(
                             policy,
                             policy_anchor,
-                            obs_flat[idx],
+                            slot_obs_batch,
                             am_flat[idx],
-                            bm_flat[idx],
+                            slot_masks_flat[idx],
+                            valid_f,
+                            tokens_flat[idx],
                         )
                     else:
                         anchor_kl = policy_loss.new_zeros(())
@@ -1012,7 +1153,8 @@ def main() -> None:
                 "approx_kl": float(np.mean(kls)),
                 "anchor_policy_kl": float(np.mean(anchor_kls)),
                 "clip_frac": float(np.mean(clip_fracs)),
-                "buy_rate": buy_count / max(1, batch_size),
+                "buy_rate": buy_any / max(1, batch_size),
+                "buys_per_round": buy_count / max(1, batch_size),
                 "pool_size": len(opponent_pool),
                 "combo_games_window": combo_games_window,
                 "combo_weight_updates": combo_updates,
@@ -1039,6 +1181,7 @@ def main() -> None:
                 f"kl={metrics['approx_kl']:.4f} "
                 f"anchor_kl={metrics['anchor_policy_kl']:.4f} "
                 f"buy={metrics['buy_rate']:.3f} "
+                f"buys={metrics['buys_per_round']:.2f} "
                 f"pool={len(opponent_pool)} "
                 f"elapsed={elapsed:.1f}s",
                 flush=True,
@@ -1046,8 +1189,10 @@ def main() -> None:
 
             if args.snapshot_every > 0 and update % args.snapshot_every == 0:
                 opponent_pool.append(frozen_copy(policy))
+                opponent_pool_max_buys.append(max_buys)
                 if len(opponent_pool) > anchor_count + args.pool_size:
                     opponent_pool.pop(anchor_count)
+                    opponent_pool_max_buys.pop(anchor_count)
 
             final_update = start_update + args.updates
             if args.save_every > 0 and (update % args.save_every == 0 or update == final_update):
@@ -1059,6 +1204,8 @@ def main() -> None:
                     items=item_names,
                     update=update,
                     metadata={"seed": args.seed, "metrics": metrics},
+                    buy_mode="sequence",
+                    max_buys=max_buys,
                 )
 
         save_checkpoint(
@@ -1069,6 +1216,8 @@ def main() -> None:
             items=item_names,
             update=start_update + args.updates,
             metadata={"seed": args.seed, "anchors": args.anchors},
+            buy_mode="sequence",
+            max_buys=max_buys,
         )
         metrics_file.close()
         print(f"训练完成：{out_dir}", flush=True)

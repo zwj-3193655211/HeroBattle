@@ -215,11 +215,12 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 - `step(actions)` 返回：
   - `round`（刚结算的回合）、`nextRound`、`done`、`winner`（0/1/null）、`result: { type, winner, reason }`、`rewards: [r0, r1]`（胜 +1 / 负 -1 / 平或玉石俱焚 0，零和）。
   - 非 compact：`lines`、`events`、`observation`。
-  - `{ compact: true }`：`obs[2][39]`、`mask[2][5]`、`buyMask[2][9]`。
+  - `{ compact: true }`：`obs[2][96]`、`mask[2][5]`、`buyMask[2][9]`、`gold[2]`。
 - `env.actionMask(seat)`：5 个动作是否合法（技能冷却时为 0）；`env.buyMask(seat)`：9 件装备是否买得起（不回传已经买过什么，买过仍可为 1 —— 因为不限购）。
 - `env.reset()` 返回完整 observation：`{ done, round, winner, result, seats: [seatView0, seatView1] }`；每个 seatView 含 `self/opp` 快照、`actionMask`、`buyMask`、`features`。
-- 观测特征 **39 维**（`FEATURE_SIZE=39`）：每个座位 `[self 19 维, opp 19 维, round 1 维]`。
+- 观测特征 **96 维**（`FEATURE_SIZE=96`）：前 41 维保持旧布局 `[self 19 维, opp 19 维, round 1 维, self_skill_ready, opp_skill_ready]`；其后是双方历史块各 27 维（`last_action_*` 5 维 one-hot、`action_rate_*` 5 维、`skill_cast_rate`、`equip_0..8` 累计购买件数/5、`buy_count_norm`、6 个技能 one-hot）；最后 1 维 `self_buy_slot_norm` 为购买序列槽位标记（索引 95，仅购买头逐槽位前向时写入 `slot/(max_buys-1)`）。
   - 单边 19 维 = 12 个标量：`hp_ratio, atk_norm(/300), max_hp_norm(/2500), gold_norm(/1500), skill_cd_norm(/10), skill_num_norm(/10), skill_dmg_norm(/200), skill_heal_norm(/250), block_norm(/300), crit_chance, crit_mult_norm(/2，狂怒高层可超过 1), trait_stacks_norm`（狂怒用 `getFrenzyLayers()` 的累计层数/20）+ 7 维特性 one-hot（`ironwall, guard, graze, arcane, frenzy, grace, deadly`）。
+  - 历史特征来自 `game.mjs` 写入的观测统计字段（`actionHistory/actionCounts/skillReadyRounds/purchases`，不参与规则结算）；`skill_cast_rate = 释放技能次数 / 技能就绪回合数`。`buildFeatures(self, opp, round, buySlot)` 第 4 参为购买槽位。
   - 精确顺序见 `FEATURE_NAMES`；JS 推理端必须复用同一顺序。
 - 胜负规则与服务器一致（30 回合、血量百分比），平局/同归于尽 `winner=null`、奖励 `[0,0]`。
 
@@ -231,7 +232,7 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 
 | 命令 | 请求示例 | 说明 |
 |---|---|---|
-| `reset` | `{"cmd":"reset","heroes":[2,5],"skills":[0,2],"seed":42}` | 响应含 compact 观测 `done/round/winner/result/obs[2][39]/mask[2][5]/buyMask[2][9]`；`"compact":false` 返回完整 observation |
+| `reset` | `{"cmd":"reset","heroes":[2,5],"skills":[0,2],"seed":42}` | 响应含 compact 观测 `done/round/winner/result/obs[2][96]/mask[2][5]/buyMask[2][9]/gold[2]`；`"compact":false` 返回完整 observation |
 | `step` | `{"cmd":"step","actions":["attack",{"action":"block","buys":[0]}],"events":true}` | 返回 compact 观测 + `rewards` + `playedRound`（+ `events`；`lines:true` 带战报；`compact:false` 带完整 observation/events/lines） |
 | `vec_reset` | `{"cmd":"vec_reset","seeds":[1,2,3,...]}` | 重建全部 env，返回 `results[]`；可选 `heroes/skills`（每局 `[[h0,h1],...]` 或统一 `[h0,h1]`）；`indices` 模式只重置指定下标（`{"cmd":"vec_reset","indices":[0,5],"seeds":[...,...],"heroes":[[2,5],...],"skills":[[0,2],...]}`） |
 | `vec_step` | `{"cmd":"vec_step","actions":[["attack","block"],["skill","pray"],...]}` | 对 envs 0..n-1 同时各走一回合，返回 `results[]`（加 `"events":true` 带事件） |
@@ -273,13 +274,13 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 - 当前 `UNIFIED_AI_POLICY_ORDER = ['easy','normal','hard','research','counter','tactician','berserker-rule']`：前六项是实际存在的权重模型，最后一项是不依赖权重文件的内置狂战士规则模型，七者等概率抽取；重赛会重新抽签。`easy / normal / hard / research` 等文件名仅为内部池兼容编号，不再代表用户可见难度。
 - `berserker-rule` 固定狂战士与 `沐浴神光`（圣光术），首回合同时购买巨斧与铁甲；技能就绪必放，冷却时按持久化的祈福概率在祈福/普攻间抽取。完全格挡使祈福概率 +20 个百分点，未被完全格挡的普攻使祈福概率 −15 个百分点并夹在 0–100%；祈福成功后下一回合购买一件布甲，被打断不买。该模型同时参与后台互搏，结束后历史显示型号“狂战士规则”。
 - 对外 `state` 与 SSE 在对局进行中只显示 `difficulty:"unified"` / `AI·未知对手`；对局结束后历史记录保存 `aiModel` 并在历史列表与复盘显示真实型号。旧 `unified` 历史按对局 id 从真人素材回填，找不到时显示“未知”。
-- 每场统一人机对局都走真人素材采集，完整结束后向 `data/human-decisions.jsonl` 追加 `herobattle-human-v1`。记录包含 39 维观测、合法掩码、行动/购买、AI 概率、规则版本、逐回合局面和终局，不包含玩家 token。
+- 每场统一人机对局都走真人素材采集，完整结束后向 `data/human-decisions.jsonl` 追加 `herobattle-human-v1`。记录包含 96 维观测、合法掩码、行动/购买、AI 概率、规则版本、逐回合局面和终局，不包含玩家 token。
 - 当前 `counter.json` 来自 `ppo-equipment-v27-counter-refine/ckpt_1120.pt`。它提高了对 980 的一般棋力，但没有保持“前期不买、后段祈福、装备收尾”的路线，因此只作为隐藏研究对手，不代表通过完整部署质量门，也没有替换 `hard.json`。
 
 ### 7.1 训练与评估链路
 
-- **规则单一来源**：`sim/hb-env.mjs` 直接复用 `game.mjs`，观测为每个座位 39 维特征；learner 输出 5 个行动（`attack/skill/pray/heal/block`）与当前 10 个购买选择（0=不买，1..9=装备），并分别应用 `actionMask` / `buyMask`。每回合最多购买 1 件，不改变游戏规则。
-- **模型**：`sim/ppo_model.py` 中 Actor-Critic 为 `39 → 128 → 128 → tanh`，三个输出头分别为行动 5 维、购买 10 维、价值 1 维；checkpoint 保存权重、数据结构、特征顺序和训练元数据。新增板甲前的旧 checkpoint 仍为购买 9 维，需要迁移后才能作为新环境续训起点。
+- **规则单一来源**：`sim/hb-env.mjs` 直接复用 `game.mjs`，观测为每个座位 96 维特征；learner 输出 5 个行动（`attack/skill/pray/heal/block`）与购买序列（最多 4 个 token：0=停止，1..9=装备；每个槽位用带 `self_buy_slot_norm` 的观测重新前向，并按剩余金币收紧掩码），分别应用 `actionMask` / `buyMask`。游戏规则购买装备不限次数，AI 层最多连续决定 4 件，不改变游戏规则。
+- **模型**：`sim/ppo_model.py` 中 Actor-Critic 默认 `96 → 128 → 128 → tanh`（旧权重按特征名迁移，新增列初始化为 0），三个输出头分别为行动 5 维、购买 10 维、价值 1 维；checkpoint 保存权重、数据结构、特征顺序、`buy_mode`（`sequence`/旧 `single`）、`max_buys` 和训练元数据。旧 39/41 维单购买 checkpoint 仍可按名迁移后作为新环境续训起点/对手。
 - **PPO 自博弈**：`sim/train_ppo.py` 默认 64 个并行环境、2048 步采样，另一座位由随机策略或历史 checkpoint 池控制。基础训练 `sim/runs/ppo-selfplay` 完成 400 次更新，约 1.9 万局。默认双方每次随机选英雄/技能；传入 `--combos sim/combos.json` 时，每个英雄等概率出场、再按权重选择适配技能，并以 `--combo-explore` 混入完全随机组合探索。
 - **全 42 组合与自适应权重**：`sim/combos.py` 解析并校验组合池，`sim/combos.json` 覆盖 7 英雄 × 6 技能共 42 套构筑，不再限制单个英雄最多适配两个技能。传入 `--adaptive-combos` 后，训练器按当前模型在各组合上的平滑得分定期更新该英雄内部的技能权重（`--combo-update-every/--combo-decay/--combo-floor/--combo-min-games`），权重下限保证所有组合仍可探索；每次快照写入运行目录 `combo_weights.json`。`sim/eval.py --combos` 使用同一分布并在报告中输出 `combo_coverage`。
 - **锚点联赛精修**：基础自博弈出现跨阶段循环克制，原始 400 次模型对 150 次模型胜率仅 12.4%。因此从 400 次 checkpoint 续训，永久保留 150/200/300/350 次模型为锚点，以 `--anchor-prob 0.65` 混入对手池，精修到 560 次，产物在 `sim/runs/ppo-league`。
@@ -304,19 +305,19 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 - `loadAiPolicy()` 加载并缓存 `sim/weights/<difficulty>.json`；`validateAiPolicy()` 检查格式版本、`feature_names`、`actions`、`items`、隐藏层维度以及三个输出头维度。
 - `policyLogits()` 用零依赖纯 JS 实现 `Linear + tanh`；`chooseAiMove()` 对 logits 应用温度和掩码采样，再按 `random_action_rate` / `random_buy_rate` 混入随机选择，保证冷却中的技能、买不起的装备不会被选中。
 - 权重缺失或损坏时，`chooseAiMove()` 仍会从合法掩码中随机选择，避免阻断人机开局；这属于降级路径，不代表正常 AI 已加载。
-- `tests/ai.test.mjs` 用同一 39 维局面比对 Python checkpoint 与 JS 的 logits，误差约 `1e-6`，并用测试固化特征/动作/装备顺序。
+- `tests/ai.test.mjs` 用同一 96 维局面比对 Python checkpoint 与 JS 的 logits，误差约 `1e-6`，并用测试固化特征/动作/装备顺序；另有 `buy_mode="sequence"` 权重连续购买与按剩余金币收紧掩码的用例。旧 39/41 维权重由 `policyLogits` 按特征名投影继续可用。
 
 ### 7.4 服务端与前端接入
 
 - `server.mjs` 的 `POST /api/create` 支持 `{ name, mode: "ai" }`；旧 `difficulty` 参数会被忽略。服务端从实际存在的内部权重均匀抽取模型，AI 占 1 号座位、玩家占 0 号座位，房间直接进入 `selecting`，双人不得再加入。
-- 玩家确认英雄与技能后，AI 随机选择英雄与技能并立即开战。玩家提交行动后，服务端同步调用 AI 推理并最多购买 1 件装备，随后与玩家行动同回合结算；AI 的购买结果写入战报。
+- 玩家确认英雄与技能后，AI 随机选择英雄与技能并立即开战。玩家提交行动后，服务端同步调用 AI 推理；动作与购买序列（最多 4 件装备，按剩余金币逐个判定）随后与玩家行动同回合结算；AI 的购买结果写入战报。
 - 人机结算页的“再来一局”直接重新随机内部模型并回到选将阶段，不需要双方投票；玩家离开时人机房立即删除。双人房（`mode: "pvp"`）的建房、加入、投票重赛逻辑保持不变。
 - 大厅 `public/index.html` 只保留一个 `#btn-ai-game`“人机对战”按钮；`public/app.js` 的 `createAiGame()` 不向服务端承诺任何档位。对局进行中的状态与 SSE 隐藏内部模型身份，历史记录和复盘显示真实型号。打开复盘会先关闭结算遮罩，避免固定定位的结算层遮挡复盘内容；复盘面板占满视口可用高度，战报区自适应伸展，AI 信息卡内突出显示本局模型编号。
 - 战报双方统一使用 `玩家名（英雄）` 署名，避免同名英雄混淆；`game.mjs` 的 `resolveRoundDetailed` 可接收双方称呼并在穿隙触发时输出本次穿透率、叠层数、攻击力变化与后续穿透率。人类 `/api/buy` 购买与 AI 购买均进入 `roundLogNotes` / 回合战报，随即计入历史；旧记录读取时用结构化事件重排同名英雄文案，并从 `human-decisions.jsonl` 的 `human-buy` 按回合补齐人类购买，不改写原存档。
 
 ### 7.5 当前取舍
 
-- AI 目前不决定选将，只由服务端随机选择英雄与技能；策略网络只负责每回合行动和至多一件装备。
+- AI 目前不决定选将，只由服务端随机选择英雄与技能；策略网络负责每回合行动与最多 4 件装备的购买序列。
 - AI 观测中可以看到双方英雄特性 one-hot、血量/攻击/金币/技能伤害与治疗/冷却/使用次数/格挡/暴击/特性层数，并会据此改变行动，因此不是全局固定策略；但**没有**对手初始装备、购买历史、历史行动序列的显式输入，只能从当前总属性间接推断；同伤害同治疗的技能也没有独立技能名 one-hot（当前火球术与雷霆击从冷却等特征间接区分）。
 - 训练与线上均为零和终局奖励（胜 +1、负 -1、平局/同归于尽 0），没有额外回合奖励，也没有改动已冻结的规则数值。
 - 若后续继续提升，可再评估选将策略、更多历史特征或购买序列；这些属于后续增强，不是当前接入的阻塞项。
@@ -383,7 +384,7 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 ### 7.11 后台模型互搏与训练轨迹（2026-12-18）
 
 - `selfplay.mjs` 在主服务内每 30 秒从 `easy/normal/hard/research/counter` 随机无放回抽两个不同模型，随机英雄与技能并用当前规则打一局；仅剩一个可用模型时才自对弈。推理直接复用 `ai.mjs`，规则与训练端共用 `game.mjs`，不创建房间、不写玩家历史。
-- 每局向 `data/selfplay-decisions.jsonl.gz` 追加一个独立 gzip 成员，schema 为 `herobattle-selfplay-v1`。轨迹保留模型 id/update/权重指纹、逐回合 39 维观测、掩码、动作和购买、模型概率、随机探索混合后的行为概率、logits、价值、事件、最终状态和终局收益；没有玩家 token。
+- 每局向 `data/selfplay-decisions.jsonl.gz` 追加一个独立 gzip 成员，schema 为 `herobattle-selfplay-v1`。轨迹保留模型 id/update/权重指纹、逐回合 96 维观测、掩码、动作和购买、模型概率、随机探索混合后的行为概率、logits、价值、事件、最终状态和终局收益；没有玩家 token。
 - `sim/selfplay_data.py` 读取拼接 gzip 成员并拆成标签、概率、胜负和模型统计张量。现有权重的动作判断产生于最新穿隙规则之前，因此这些是跨模型行为轨迹，适合行为克隆/离线辅助，不可直接把样本动作当作当前规则已验证的最优标签。
 - 主服务默认开启，可用 `--no-selfplay` / `HEROBATTLE_SELFPLAY=0` 关闭，用 `--selfplay-interval` / `HEROBATTLE_SELFPLAY_INTERVAL_MS` 调整；`GET /api/selfplay` 返回运行状态与最近一局摘要。`createHeroServer()` 默认不启动计时器，测试不会后台落盘。
 
@@ -406,7 +407,7 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 - 小网络下训练瓶颈是 Node worker IPC，不是 PyTorch 前向；实测 CPU 明显快于 CUDA，脚本默认 `--device cpu`，不要因为 `torch.cuda.is_available()` 为真就切 GPU。
 - 自博弈的历史快照会遗忘，曾出现跨阶段循环克制；新增训练阶段时保留永久锚点并做跨档/对旧模型评估，不能只看“对随机胜率”。
 - 组合池能减少冷门构筑对胜率表的稀释，但单一策略自博弈仍可能出现格挡/治疗堆积、平局率飙升或非传递循环；评估至少同时看全 42 组合循环赛、对随机基准、以及 n-100/n-200/n-300 三代基线。低 KO 或高格挡本身不等于退化，但需要结合平局率、英雄分布和独立基准判断。
-- 权重 JSON 是格式 `herobattle-policy-v1`：行动顺序、装备顺序、39 维特征顺序、网络层维度和当前 5/10 输出头必须与规则一致。`export_weights.py` 与 `ai.mjs` 都会校验；`ai.mjs` 只会为“新增装备前”的旧权重按装备名补齐缺失行，并把新装备初始设为不购买；改了特征或旧装备顺序后，仍必须重新训练/导出。
+- 权重 JSON 是格式 `herobattle-policy-v1`：行动顺序、装备顺序、96 维特征顺序（兼容旧的 39/41 维按名投影）、网络层维度、`buy_mode`（sequence/single）与 `max_buys`、当前 5/10 输出头必须与规则一致。`export_weights.py` 与 `ai.mjs` 都会校验；`ai.mjs` 只会为“新增装备前”的旧权重按装备名补齐缺失行，并把新装备初始设为不购买；改了特征或旧装备顺序后，仍必须重新训练/导出。
 - `sim/weights/*.json` 是运行时必需文件，不可加入忽略规则；被忽略的是 `sim/runs/`、`sim/weights/*.pt`、`__pycache__/` 和 `*.pyc`。权重文件缺失时服务端会告警并走合法随机降级，因此“能开局”不等于“AI 正常”，排障时先看启动日志和 `tests/ai.test.mjs`。
 - 人机房的特殊流程：创建即 `selecting`、AI 占 1 号座位、玩家确认后 AI 随机选将并自动开战、玩家行动触发 AI 同步决策与购买、重赛免投票、离开即删房。修改房间逻辑时不要把这些行为套到双人房上。
 - 不提交/推送 Git，除非用户明确要求；推送必须带 `-c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897`。

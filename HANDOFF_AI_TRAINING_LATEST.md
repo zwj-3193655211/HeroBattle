@@ -2,6 +2,39 @@
 
 更新日期为 2026-12-20。完整实验轨迹和早期结果见 [HANDOFF_SCRATCH_TRAINING.md](D:/HeroBattle/HANDOFF_SCRATCH_TRAINING.md)；实践复盘（失败归因、停训指标、奖励设计、MoE / 专精 / 规则 / 256×256 探索）见 [RETRO_RL_PRACTICE.md](D:/HeroBattle/RETRO_RL_PRACTICE.md)。
 
+## 2026-12-20 96 维观测（对手历史 + 购买）+ 序列多购买改造与整轮重训
+
+- **起因**：旧 AI 层每回合只做 1 次购买决策，观测只有 41 维当前属性，看不到对手的行动序列、购买历史、初始装备与技能释放习惯，无法从“对手一直没买装备 → 可能在攒钱祈福/等泰坦”或“对手圣光治疗有技能就放”这类行为中推断意图。本次补齐 AI/训练层的历史观测与多购买序列（**游戏规则数值不变**，仍是 `2026-12-20-final`），并在新环境重训 7 个专精 + 4 个通用模型。
+- **规则层只加观测统计（不改结算）**：`game.mjs` 的 `Fighter` 新增 `skillIndex`、`actionHistory`、`actionCounts`、`skillReadyRounds`、`purchases`；`buy()` 成功时累加 `purchases[index]`；`resolveRoundDetailed` 第 1 步按回合记录双方行动（若该行动时 `coolDown <= 0` 则 `skillReadyRounds += 1`）；`createFighter` 写入 `skillIndex`。这些字段不参与任何数值结算。
+- **观测 41 → 96 维**（`sim/hb-env.mjs` `FEATURE_NAMES`、`sim/observation_schema.py` `FEATURE_SIZE=96`、`BUY_SLOT_FEATURE_INDEX=95`）：前 41 维完全不变；每侧追加 27 维（共 54 维）历史特征：
+  - `last_action_<attack|skill|pray|heal|block>`（最近一回合行动 one-hot，5）
+  - `action_rate_<attack|skill|pray|heal|block>`（累计行动占比，5）
+  - `skill_cast_rate = 释放技能次数 / 技能可释放回合数`（1，捕捉“有技能就放”）
+  - `equip_0..8 = 累计购买件数 / 5`（9）、`buy_count_norm = 累计购买总数 / 5`（1）
+  - 6 个技能的 one-hot（6）
+  - 末尾追加 `self_buy_slot_norm`（索引 95，仅购买序列逐槽位前向时写入 `slot/(max_buys-1)`）。`meta.max_buys_per_round = 4`，compact 结果附带精确 `gold: [g0, g1]`。
+- **多购买序列（AI 层最多 4 token，游戏规则本身不限次数）**：新增 `sim/multibuy.py`（`unpack_gold` / `sequence_slot_masks` / `sample_buy_sequences` / `sample_actions_and_buys`）。槽位 0 使用 `buyMask`，之后每个槽位从剩余金币重算掩码（0=停止始终可选，1..9=装备）；槽位 > 0 时复制观测、把 `self_buy_slot_norm` 改成当前槽位比例再前向，使购买头能区分“第一件”和“买过之后的下一件”。三处推理/训练统一走该规则：
+  - 训练 `sim/train_ppo.py`：rollout 缓冲新增 `buy_token`（形状 `(n, 4)`，-1=未决策）与 `gold`；损失按槽位掩码求 logp/熵（`sequence_buy_logprob_entropy`），anchor KL 也在槽位维度比对（`anchor_policy_kl_sequence`）；随机/规则/硬对手/快照按各自 `max_buys` 采样。指标 `buy_rate` 改为“有购买的决策步占比”，新增 `buys_per_round`（平均件数）。
+  - 评估 `sim/eval.py`：`choose_model_buys` 支持序列购买，随机购买率逐件随机，报告 `config.model_max_buys/opponent_max_buys`，购买分布按件数统计。
+  - 服务端 `ai.mjs` / `server.mjs`：`chooseAiMove` 对 `buy_mode="sequence"` 权重逐槽位前向并返回 `buyChoices/buyIndices`（保留 `buyIndex/buyChoice/buyProbabilities` 兼容字段），`server.mjs` 逐个 `hero.buy(index)`。
+- **兼容**：`validateAiPolicy` 接受当前 96 维、旧 41 维与更旧 39 维（`policyLogits` 按特征名投影并零填新列，`inference.max_buys` 同步）；旧 checkpoint 无 `buy_mode` 视为 `single`（`max_buys=1`），新存档写 `buy_mode="sequence", max_buys=4`；`adapt_checkpoint_to_features` 扩输入列支持 MoE（修复同特征名时 MoE 被误建为 dense 的问题）；`upgrade_observation` 把 39/41 维记录补零到 96 维；`export_weights.py` 要求 checkpoint 特征名与当前环境完全一致并导出 `buy_mode/max_buys`。
+- **测试**：`node --test` **95 项通过**、`pytest -q` **65 项通过**。新增 `tests/test_multibuy.py`（槽位掩码随金币收紧、预算/上限/logp 一致、槽位特征区分“第一件/后续”、checkpoint 默认 single、MoE 特征迁移）；JS 新增历史特征断言（买两把匕首/技能/祈福/铁甲后的全部历史特征）、`self_buy_slot_norm` 槽位值、`ai.test.mjs` 连续购买与剩余金币收紧用例。
+- **重训 1：7 个专精**（`sim/runs/specialist_multi_round.py --rounds 1 --updates-per-round 300 --run-prefix specialist-v8 --eval-dir .../eval-multibuy --policy-kl 0.0`；从 v5 权重热启动，锚点为其余 6 个 v5 专精 + 4 个旧通用模型 + 规则 25% + 随机 5%）：
+  - 7 个英雄候选全部 `ACCEPT`（对旧 v5 对手的 real 分）：圣骑士 `0.595→0.813`、游侠 `0.635→0.771`、法师 `0.805→0.932`、狂战士 `0.826→0.957`、牧师 `0.642→0.729`、刺客 `0.824→0.944`、战士 `0.560→0.836`。
+  - 7 个 v8 专精内部重排（7×7 对位 + 对旧 4 通用各 1000 局）mean real **0.712**（v5 基线 0.698）：战士 0.8231（rr 0.7208 / gen 0.9254）、狂战士 0.8089（0.6495 / 0.9683）、法师 0.7623（0.5675 / 0.9571）、刺客 0.7263（0.4777 / 0.9749）、圣骑士 0.6741（0.5223 / 0.8259）、游侠 0.6065（0.3247 / 0.8884）、牧师 0.5825（0.2376 / 0.9275）。英雄对位更均衡（v5 rr 最高 0.79 / 最低 0.18 → v8 最高 0.72 / 最低 0.24），对旧通用模型平均 gen 从 0.896 升到 0.924。报告 `sim/runs/pool-selection/specialist-multibuy/round1-final-20261220-213745.json`。
+- **重训 2：4 个通用模型**（`sim/runs/multibuy_generalists.py`，锚点 = 7 个 v8 专精 + 除自身外的 3 个旧通用模型，anchor-prob 1.0、random 0.05；旧 41 维权重按名迁移热启动）：
+  - `tactician-v31`（从 v27 u870 续 300 轮 → u1170，256×256，lr 3e-5，rule 25%）、`tactician-v32`（从 v24 u930 续 300 轮 → u1230，rule 35%，combo-explore 0.3）、`research-v3`（从 r30-research u60 续 300 轮 → u360，128×128，lr 5e-5）、`moe-v14`（从 MoE v11 合并权重续 260 轮 → u260，256×256 + 32 专家头）。
+  - 训练中多购买已实际学出：以训练日志 `buys_per_round / buy_rate` 估计，4 个通用模型最终约 1.24–1.92 件/有购买决策步（`tactician-v32` 1.92、`v31` 1.41、`moe-v14` 1.35、`research-v3` 1.24）；7 个 v8 专精全程均值约 1.14–1.21 件/次（多数单买，偶尔连买）。
+- **通用模型评估**（`sim/runs/multibuy_eval.py`，每项 1000 局、温度 1.0、组合池相同；`vs_old` = 与旧 4 通用模型双向对打平均分，`vs_new` = 与另外 3 个新通用模型双向平均分；摘要 `sim/runs/pool-selection/multibuy-eval/summary.json`）：
+  | 模型 | update | 对规则 | 对随机 | vs_old | vs_new | 综合（0.5 old + 0.5 new） |
+  |---|---:|---:|---:|---:|---:|---:|
+  | `moe-v14` | 260 | 0.9770 | 0.9610 | 0.7969 | 0.5658 | **0.6814** |
+  | `tactician-v31` | 1170 | 0.9580 | 0.9690 | 0.6561 | 0.5972 | 0.6266 |
+  | `research-v3` | 360 | 0.9490 | 0.9560 | 0.7992 | 0.3899 | 0.5946 |
+  | `tactician-v32` | 1230 | 0.9820 | 0.9725 | 0.5308 | 0.4471 | 0.4889 |
+  对照旧池通用模型（上一轮记录）：对规则 0.741–0.845、对随机 0.888–0.955；新 4 个全部明显更高，且与旧池模型双向对打均 >0.5。
+- **换池与线上验证**：用 `sim/runs/apply_multibuy_pool.py` 导出 7 个 v8 专精 + 4 个新通用到 `sim/weights/pool/*.json`（11 份），备份 manifest 为 `manifest.json.bak-20261220-215407`，旧 41 维权重移入 `sim/weights/pool/_retired/`。manifest 写入 `observation_version="96d-history-multibuy-v1"` 与观测/购买说明，`rule_version` 保持 `2026-12-20-final`，模型 id：`moe-v14-u260`、`tactician-v31-u1170`、`tactician-v32-u1230`、`research-v3-u360`、`specialist-<slug>-v8-u<update>`（7 个）。8010 重启后 `/api/selfplay` 返回 12 个 `policyIds`（11 个权重 + `berserker-rule`）、`policyErrors=[]`、`failures=0`；JS `chooseAiMove` 实测 1000 金首回合 `tactician-v31/v32` 返回 `buyIndices=[8,1,1]`（板甲 800 + 布甲 100 + 布甲 100），确认服务端序列连购生效。换池后 `node --test` 95 项、`pytest -q` 65 项仍全绿。
+
 ## 2026-12-20 英雄补强规则落地（用户拍板的数值方案，已实施）
 
 - **规则改动**（`game.mjs` 为权威，服务端判定；前端只展示）：

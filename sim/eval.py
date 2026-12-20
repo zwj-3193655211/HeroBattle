@@ -19,7 +19,13 @@ if str(REPO_DIR) not in sys.path:
 
 from sim.bridge import WorkerBridge
 from sim.combos import load_combo_sampler
-from sim.ppo_model import ActorCritic, adapt_checkpoint_to_features, load_checkpoint
+from sim.multibuy import sample_buy_sequences, unpack_gold
+from sim.ppo_model import (
+    ActorCritic,
+    adapt_checkpoint_to_features,
+    checkpoint_max_buys,
+    load_checkpoint,
+)
 from sim.scripted_berserker import (
     BERSERKER_HERO_NAME,
     HEALING_SKILL_NAME,
@@ -193,6 +199,74 @@ def compact_action(action_idx: int, buy_idx: int, actions: list[str]) -> Any:
     return {"action": action, "buys": [int(buy_idx) - 1]}
 
 
+def choose_model_buys(
+    model: ActorCritic,
+    obs: np.ndarray,
+    action_mask: np.ndarray,
+    buy_mask: np.ndarray,
+    gold: np.ndarray,
+    prices: np.ndarray,
+    max_buys: int,
+    *,
+    device: torch.device,
+    temperature: float,
+    random_action_rate: float,
+    random_buy_rate: float,
+    pray_bias: float = 0.0,
+    rng: np.random.Generator,
+    torch_generator: torch.Generator | None,
+    slot_index: int = -1,
+) -> tuple[np.ndarray, list[list[int]]]:
+    """评估用：动作 + 最多 max_buys 件的购买序列。"""
+    obs_tensor = torch.from_numpy(obs).to(device)
+    with torch.no_grad():
+        action_logits, _, _ = model(obs_tensor)
+        if pray_bias != 0.0:
+            action_logits = action_logits.clone()
+            action_logits[:, 2] += pray_bias
+        action = masked_sample(
+            action_logits,
+            torch.from_numpy(action_mask).to(device),
+            temperature,
+            torch_generator,
+        )
+        seq = sample_buy_sequences(
+            model,
+            obs_tensor,
+            buy_mask,
+            gold,
+            prices,
+            max_buys,
+            slot_index=slot_index,
+            temperature=temperature,
+        )
+    items: list[list[int]] = [list(row) for row in seq["items"]]
+    n = obs.shape[0]
+    if random_action_rate > 0:
+        override = rng.random(n) < random_action_rate
+        for i in np.flatnonzero(override):
+            legal = np.flatnonzero(action_mask[i] > 0.5)
+            action[i] = int(rng.choice(legal))
+    if random_buy_rate > 0:
+        override = rng.random(n) < random_buy_rate
+        for i in np.flatnonzero(override):
+            remaining = int(gold[i])
+            chosen: list[int] = []
+            for _ in range(max_buys):
+                affordable = [
+                    idx
+                    for idx, price in enumerate(prices)
+                    if remaining >= int(price)
+                ]
+                if not affordable or rng.random() < 0.35:
+                    break
+                item = int(rng.choice(affordable))
+                chosen.append(item)
+                remaining -= int(prices[item])
+            items[i] = chosen
+    return action, items
+
+
 def matchup(game_id: int, hero_count: int, skill_count: int) -> tuple[list[int], list[int]]:
     hero_a = (game_id // skill_count) % hero_count
     skill_a = game_id % skill_count
@@ -218,9 +292,11 @@ def main() -> None:
             model, payload, _ = adapt_checkpoint_to_features(
                 payload, list(meta["feature_names"])
             )
+        model_max_buys = checkpoint_max_buys(payload)
         model = model.to(device).eval()
 
         opponent_model: ActorCritic | None = None
+        opponent_max_buys = 1
         opponent_label = "random"
         opponent_kind = "random"
         if args.opponent == "scripted":
@@ -244,11 +320,20 @@ def main() -> None:
                 opponent_model, opponent_payload, _ = adapt_checkpoint_to_features(
                     opponent_payload, list(meta["feature_names"])
                 )
+            opponent_max_buys = checkpoint_max_buys(opponent_payload)
             opponent_model = opponent_model.to(device).eval()
             opponent_label = str(Path(args.opponent))
 
         actions = meta["actions"]
         items = meta["items"]
+        prices = np.asarray(
+            [int(item["price"]) for item in meta["equipment"]], dtype=np.int64
+        )
+        slot_index = (
+            meta["feature_names"].index("self_buy_slot_norm")
+            if "self_buy_slot_norm" in meta["feature_names"]
+            else -1
+        )
         hero_count = len(meta["heroes"])
         skill_count = len(meta["skills"])
         num_actions = int(meta["num_actions"])
@@ -334,6 +419,7 @@ def main() -> None:
         seeds, heroes, skills, game_ids = make_reset_payload(n_env)
         reset = bridge.vec_reset(seeds=seeds, heroes=heroes, skills=skills)
         obs_pair, am_pair, bm_pair = unpack_results(reset["results"])
+        gold_pair = unpack_gold(reset["results"])
         active_heroes = list(heroes)
         active_skills = list(skills)
         game_ids = np.asarray(game_ids, dtype=np.int64)
@@ -371,15 +457,20 @@ def main() -> None:
             model_obs = obs_pair[row, seat]
             model_am = am_pair[row, seat]
             model_bm = bm_pair[row, seat]
+            model_gold = gold_pair[row, seat]
             opp_obs = obs_pair[row, opp_seat]
             opp_am = am_pair[row, opp_seat]
             opp_bm = bm_pair[row, opp_seat]
+            opp_gold = gold_pair[row, opp_seat]
 
-            model_action, model_buy = choose_model_actions(
+            model_action, model_buy_lists = choose_model_buys(
                 model,
                 model_obs,
                 model_am,
                 model_bm,
+                model_gold,
+                prices,
+                model_max_buys,
                 device=device,
                 temperature=args.temperature,
                 random_action_rate=args.random_action_rate,
@@ -387,19 +478,32 @@ def main() -> None:
                 pray_bias=args.pray_bias,
                 rng=rng,
                 torch_generator=torch_generator,
+                slot_index=slot_index,
             )
 
-            opp_buy_lists: list[list[int]] | None = None
+            opp_buy_lists: list[list[int]]
             if opponent_kind == "random":
                 opp_action, opp_buy = choose_random_actions(opp_am, opp_bm, rng)
+                opp_buy_lists = [
+                    [int(choice) - 1] if int(choice) > 0 else []
+                    for choice in opp_buy
+                ]
             elif opponent_kind == "scripted":
                 opp_action, opp_buy = scripted_prayer_actions(
                     opp_obs, opp_am, opp_bm, rng
                 )
+                opp_buy_lists = [
+                    [int(choice) - 1] if int(choice) > 0 else []
+                    for choice in opp_buy
+                ]
             elif opponent_kind == "counter":
                 opp_action, opp_buy = scripted_counter_actions(
                     opp_obs, opp_am, opp_bm, rng
                 )
+                opp_buy_lists = [
+                    [int(choice) - 1] if int(choice) > 0 else []
+                    for choice in opp_buy
+                ]
             elif opponent_kind in ("berserker", "paladin"):
                 rule_chooser = (
                     scripted_berserker_actions
@@ -414,62 +518,49 @@ def main() -> None:
                     opp_action, opp_buy_lists = rule_chooser(
                         opp_obs, opp_am, opp_bm, rule_states, rng, max_rounds=max_rounds
                     )
-                opp_buy = np.asarray(
-                    [
-                        (buys[0] + 1) if buys else 0
-                        for buys in opp_buy_lists
-                    ],
-                    dtype=np.int64,
-                )
             else:
                 assert opponent_model is not None
-                opp_action, opp_buy = choose_model_actions(
+                opp_action, opp_buy_lists = choose_model_buys(
                     opponent_model,
                     opp_obs,
                     opp_am,
                     opp_bm,
+                    opp_gold,
+                    prices,
+                    opponent_max_buys,
                     device=device,
                     temperature=args.opponent_temperature,
                     random_action_rate=args.opponent_random_action_rate,
                     random_buy_rate=args.opponent_random_buy_rate,
                     rng=rng,
                     torch_generator=torch_generator,
+                    slot_index=slot_index,
                 )
 
             batch_actions: list[list[Any]] = []
             active = game_ids >= 0
             env_model_action_counts[active, model_action[active]] += 1
-            env_model_buy_counts[active, model_buy[active]] += 1
             env_opponent_action_counts[active, opp_action[active]] += 1
-            model_buys = active & (model_buy > 0)
-            model_buy_rows = np.flatnonzero(model_buys)
-            env_model_buy_round_sums[
-                model_buy_rows, model_buy[model_buys]
-            ] += env_round[model_buys] + 1
-            if is_rule_opponent:
-                assert opp_buy_lists is not None
-                for i in np.flatnonzero(active):
-                    for item_index in opp_buy_lists[int(i)]:
-                        env_opponent_buy_counts[int(i), item_index + 1] += 1
-                        env_opponent_buy_round_sums[
-                            int(i), item_index + 1
-                        ] += env_round[int(i)] + 1
-            else:
-                env_opponent_buy_counts[active, opp_buy[active]] += 1
-                opponent_buys = active & (opp_buy > 0)
-                opponent_buy_rows = np.flatnonzero(opponent_buys)
-                env_opponent_buy_round_sums[
-                    opponent_buy_rows, opp_buy[opponent_buys]
-                ] += env_round[opponent_buys] + 1
+            for i in np.flatnonzero(active):
+                model_items = model_buy_lists[int(i)]
+                if not model_items:
+                    env_model_buy_counts[int(i), 0] += 1
+                for item_index in model_items:
+                    env_model_buy_counts[int(i), int(item_index) + 1] += 1
+                    env_model_buy_round_sums[
+                        int(i), int(item_index) + 1
+                    ] += env_round[int(i)] + 1
+                opp_items = opp_buy_lists[int(i)]
+                if not opp_items:
+                    env_opponent_buy_counts[int(i), 0] += 1
+                for item_index in opp_items:
+                    env_opponent_buy_counts[int(i), int(item_index) + 1] += 1
+                    env_opponent_buy_round_sums[
+                        int(i), int(item_index) + 1
+                    ] += env_round[int(i)] + 1
             for i in range(n_env):
-                ma = compact_action(model_action[i], model_buy[i], actions)
-                oa = (
-                    compact_rule_action(
-                        opp_action[i], opp_buy_lists[i], actions
-                    )
-                    if opp_buy_lists is not None
-                    else compact_action(opp_action[i], opp_buy[i], actions)
-                )
+                ma = compact_rule_action(model_action[i], model_buy_lists[i], actions)
+                oa = compact_rule_action(opp_action[i], opp_buy_lists[i], actions)
                 batch_actions.append([ma, oa] if seat[i] == 0 else [oa, ma])
 
             stepped = bridge.vec_step(
@@ -481,6 +572,7 @@ def main() -> None:
             obs_pair[:] = new_obs
             am_pair[:] = new_am
             bm_pair[:] = new_bm
+            gold_pair[:] = unpack_gold(results)
             env_round[active] += 1
             if opponent_kind == "berserker":
                 for i, res in enumerate(results):
@@ -542,10 +634,12 @@ def main() -> None:
                     skills=skills,
                 )["results"]
                 r_obs, r_am, r_bm = unpack_results(reset)
+                r_gold = unpack_gold(reset)
                 for k, env_idx in enumerate(done_indices):
                     obs_pair[env_idx] = r_obs[k]
                     am_pair[env_idx] = r_am[k]
                     bm_pair[env_idx] = r_bm[k]
+                    gold_pair[env_idx] = r_gold[k]
                     game_ids[env_idx] = new_gids[k]
                     active_heroes[env_idx] = heroes[k]
                     active_skills[env_idx] = skills[k]
@@ -656,6 +750,8 @@ def main() -> None:
             "combo_explore": combo_explore if combo_sampler is not None else None,
             "model_hero": args.model_hero or None,
             "opponent_hero": args.opponent_hero or None,
+            "model_max_buys": model_max_buys,
+            "opponent_max_buys": opponent_max_buys,
         },
         "hero_coverage": hero_coverage,
         "combo_coverage": combo_coverage,

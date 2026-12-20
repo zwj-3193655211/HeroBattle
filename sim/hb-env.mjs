@@ -99,12 +99,30 @@ export const LEGACY_FEATURE_NAMES = [
   ...SIDE_FEATURE_NAMES.map((n) => `opp_${n}`),
   'round_norm',
 ];
-export const FEATURE_NAMES = [
+/** 2026-12-20 最终规则调整前的 41 维布局，旧权重按特征名投影到当前布局。 */
+export const V41_FEATURE_NAMES = [
   ...LEGACY_FEATURE_NAMES,
   'self_skill_ready',
   'opp_skill_ready',
 ];
+/** 每回合模型最多连续决定的购买次数（游戏规则本身不限次数）。 */
+export const MAX_BUYS_PER_ROUND = 4;
+const SIDE_HISTORY_FEATURE_NAMES = [
+  ...ACTIONS.map((a) => `last_action_${a}`),
+  ...ACTIONS.map((a) => `action_rate_${a}`),
+  'skill_cast_rate',
+  ...EQUIPMENT_POOL.map((_, i) => `equip_${i}`),
+  'buy_count_norm',
+  ...SKILL_LIST.map((_, i) => `skill_${i}`),
+];
+export const FEATURE_NAMES = [
+  ...V41_FEATURE_NAMES,
+  ...SIDE_HISTORY_FEATURE_NAMES.map((n) => `self_${n}`),
+  ...SIDE_HISTORY_FEATURE_NAMES.map((n) => `opp_${n}`),
+  'self_buy_slot_norm',
+];
 export const FEATURE_SIZE = FEATURE_NAMES.length;
+export const BUY_SLOT_FEATURE_INDEX = FEATURE_NAMES.indexOf('self_buy_slot_norm');
 
 function traitStackNorm(f) {
   if (!f.trait) return 0;
@@ -138,14 +156,50 @@ function skillReady(f) {
   return f.coolDown <= 0 ? 1 : 0;
 }
 
-/** 由两名 Fighter 直接构造某座位视角的 41 维特征（训练环境与服务端 AI 共用） */
-export function buildFeatures(self, opp, round = 1) {
+/**
+ * 对手/自身历史特征（27 项/侧）：最近行动、累计行动占比、技能就绪释放率、
+ * 已购装备件数、累计购买数、技能 one-hot。缺省时全部取 0，保持旧对象可兼容。
+ */
+function sideHistoryFeatures(f) {
+  const history = Array.isArray(f.actionHistory) ? f.actionHistory : [];
+  const rounds = history.length;
+  const denom = Math.max(1, rounds);
+  const counts = Array.isArray(f.actionCounts) ? f.actionCounts : [];
+  const last = rounds > 0 ? history[rounds - 1] : null;
+  const purchases = Array.isArray(f.purchases) ? f.purchases : [];
+  const totalBuys = purchases.reduce((sum, value) => sum + (value || 0), 0);
+  const skillReadyRounds = Math.max(1, Number(f.skillReadyRounds) || 0);
+  const skillIndex = Number.isInteger(f.skillIndex) && f.skillIndex >= 0
+    ? f.skillIndex
+    : SKILL_LIST.findIndex((item) => item.name === f.skill?.name);
+  return [
+    ...ACTIONS.map((action) => (last === action ? 1 : 0)),
+    ...ACTIONS.map((_, i) => clamp01((counts[i] || 0) / denom)),
+    clamp01((Number(f.num) || 0) / skillReadyRounds),
+    ...EQUIPMENT_POOL.map((_, i) => clamp01((purchases[i] || 0) / 5)),
+    clamp01(totalBuys / 5),
+    ...SKILL_LIST.map((_, i) => (skillIndex === i ? 1 : 0)),
+  ];
+}
+
+/**
+ * 由两名 Fighter 直接构造某座位视角的特征向量（训练环境与服务端 AI 共用）。
+ * buySlot 为购买序列当前槽位（0 = 本回合第一次购买决策），用于让购买头区分
+ * “第一件”与“买过之后的下一件”；普通动作决策与对局观测始终为 0。
+ */
+export function buildFeatures(self, opp, round = 1, buySlot = 0) {
+  const slotNorm = buySlot > 0
+    ? clamp01(buySlot / Math.max(1, MAX_BUYS_PER_ROUND - 1))
+    : 0;
   return [
     ...sideFeatures(self),
     ...sideFeatures(opp),
     round / MAX_ROUNDS,
     skillReady(self),
     skillReady(opp),
+    ...sideHistoryFeatures(self),
+    ...sideHistoryFeatures(opp),
+    slotNorm,
   ];
 }
 
@@ -251,7 +305,7 @@ export class HeroBattleEnv {
     return EQUIPMENT_POOL.map((item) => (f.gold >= item.price ? 1 : 0));
   }
 
-  /** 某座位的 41 维特征向量 */
+  /** 某座位的 96 维特征向量 */
   features(seat) {
     const f = this.fighters[seat];
     const o = this.fighters[1 - seat];
@@ -383,6 +437,7 @@ export class HeroBattleEnv {
       out.obs = [this.features(0), this.features(1)];
       out.mask = [this.actionMask(0), this.actionMask(1)];
       out.buyMask = [this.buyMask(0), this.buyMask(1)];
+      out.gold = [this.fighters[0].gold, this.fighters[1].gold];
     } else {
       out.lines = lines;
       out.events = events;
@@ -402,6 +457,7 @@ function compactResult(env, extra = {}) {
     obs: [env.features(0), env.features(1)],
     mask: [env.actionMask(0), env.actionMask(1)],
     buyMask: [env.buyMask(0), env.buyMask(1)],
+    gold: [env.fighters[0].gold, env.fighters[1].gold],
     ...extra,
   };
 }
@@ -437,6 +493,7 @@ function startWorker() {
         actions: [...ACTIONS],
         num_actions: NUM_ACTIONS,
         num_items: NUM_ITEMS,
+        max_buys_per_round: MAX_BUYS_PER_ROUND,
         items: EQUIPMENT_POOL.map((item) => item.name),
         equipment: EQUIPMENT_POOL.map(({ name, attack_bonus, health_bonus, price }) => ({
           name,

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from sim.observation_schema import FEATURE_SIZE
 from sim.selfplay_data import SELFPLAY_SCHEMA, load_selfplay_dataset
 
 
@@ -52,7 +53,7 @@ class SelfplayDataTest(unittest.TestCase):
             dataset = load_selfplay_dataset(path)
 
         self.assertEqual(dataset.n_samples, 2)
-        self.assertEqual(dataset.obs.shape, (2, 41))
+        self.assertEqual(dataset.obs.shape, (2, FEATURE_SIZE))
         self.assertEqual(dataset.obs[0, 39], 1.0)
         self.assertEqual(dataset.obs[0, 40], 0.0)
         self.assertEqual(dataset.action_label.tolist(), [2, 1])
@@ -109,7 +110,7 @@ class SelfplayDataTest(unittest.TestCase):
 
         self.assertEqual(dataset.stats["games"], 2)
         self.assertEqual(dataset.n_samples, 4)
-        self.assertEqual(dataset.obs.shape[1], 41)
+        self.assertEqual(dataset.obs.shape[1], FEATURE_SIZE)
         self.assertEqual(dataset.outcome.tolist(), [1, -1, -1, 1])
 
 

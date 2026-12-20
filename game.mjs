@@ -110,6 +110,12 @@ export class Fighter {
     this.isBlocking = false;
     this.wasAttacked = false;
     this.currentAction = null;
+    // 可观测量：仅用于模型观测与复盘，不参与任何规则数值结算。
+    this.skillIndex = SKILL_LIST.findIndex((item) => item.name === this.skill.name);
+    this.actionHistory = []; // 已完成回合的行动名（按时间顺序）
+    this.actionCounts = new Array(ACTIONS.length).fill(0); // 按 ACTIONS 下标的累计行动次数
+    this.skillReadyRounds = 0; // 回合开始时技能可释放（冷却为 0）的累计回合数
+    this.purchases = new Array(EQUIPMENT_POOL.length).fill(0); // 各装备累计购买件数
   }
 
   /** 实际攻击力（含特性修正） */
@@ -246,6 +252,7 @@ export class Fighter {
     this.gold -= item.price;
     this.attackPower += item.attack_bonus;
     if (item.health_bonus) this.health += item.health_bonus;
+    this.purchases[index] += 1;
     return { ok: true, item };
   }
 }
@@ -260,7 +267,9 @@ export function createFighter(heroIndex, skillIndex) {
   }
   const h = HERO_POOL[heroIndex];
   const s = SKILL_LIST[skillIndex];
-  return new Fighter(h.name, h.health, h.attack_power, s, h.trait);
+  const fighter = new Fighter(h.name, h.health, h.attack_power, s, h.trait);
+  fighter.skillIndex = skillIndex;
+  return fighter;
 }
 
 function randInt(min, max, rng) {
@@ -451,6 +460,15 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
   const labelOf = (fighter, idx) => labels?.[idx] || fighter.name;
 
   // 1. 回合开始时确定「是否被攻击」和格挡状态（只有普攻或伤害技能会打断祈福/恢复）
+  for (const f of [a, b]) {
+    const act = f.currentAction;
+    const actIndex = ACTIONS.indexOf(act);
+    if (actIndex >= 0) {
+      if (f.coolDown <= 0) f.skillReadyRounds += 1;
+      f.actionHistory.push(act);
+      f.actionCounts[actIndex] += 1;
+    }
+  }
   for (const pair of pairs) pair[0].wasAttacked = false;
   for (const f of [a, b]) {
     f.guardBlessingActive = f.trait === 'guard' && f.guardBlessed;
