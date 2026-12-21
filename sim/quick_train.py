@@ -8,7 +8,7 @@
   4. 训练指定局数（默认 2000 局，对手只在所选陪练中均匀抽取）；
   5. 产出新检查点、训练报告（对阵各陪练胜率 / 镜像与新旧自我博弈胜率 /
      出招概率 / 平均每局购买各装备件数）；
-  6. 询问是否将新检查点纳入当前人机对战随机池：专精只替换同英雄专精（每位英雄 1 个专精槽）；通用模型共 4 个槽位（3 个系列各 1 个保底 + 1 个浮动位），满 4 槽后再入池时在「非系列唯一」的旧通用模型里按强度末位淘汰，某系列只剩 1 个时受保护不淘汰，各系列都只有 1 个时池子可超过上限；
+  6. 询问是否将新检查点纳入当前人机对战随机池：专精只替换同英雄专精（每位英雄 1 个专精槽）；通用模型共 4 个槽位（3 个系列各 1 个保底 + 1 个浮动位）。满 4 槽后通用新模型需先与末位守擂候选打「满槽资格赛」（默认 1000 局，得分率 > 0.5 才占槽，落败则权重归档 _retired/、池子不变；--retire 显式指定替换或 --qualifier-games 0 可跳过资格赛）；各系列都只有 1 个时池子允许超过上限；
   7. 交互模式下不退出脚本：可继续以新检查点再训一轮 / 重新选择 / 查看报告 / 退出。
 
 用法：
@@ -798,8 +798,9 @@ def build_retire_hint(
     entries: list[dict[str, Any]],
     repo_dir: Path = REPO_DIR,
     requested: str = "",
+    qualifier_games: int = 0,
 ) -> str:
-    """交互纳池询问里展示本次要替换的同系列旧模型。"""
+    """交互纳池询问里展示本次要替换的同系列旧模型 / 满槽资格赛对手。"""
     if requested:
         return f"替换 {requested}"
     hero = profile.get("specialist_hero")
@@ -824,7 +825,180 @@ def build_retire_hint(
         return "各系列均只有 1 个受保护模型，本次不淘汰（随机池允许超过上限）"
     if hero:
         return f"替换同英雄（{hero}）专精：{'、'.join(parts)}"
+    if qualifier_games > 0:
+        return (
+            f"通用池满 {GENERAL_SLOT_LIMIT} 槽，新模型将与守擂候选 {'、'.join(parts)} "
+            f"打 {qualifier_games} 局资格赛（胜者占槽）"
+        )
     return f"通用池满 {GENERAL_SLOT_LIMIT} 槽，末位淘汰：{'、'.join(parts)}"
+
+
+def qualifier_candidate(
+    new_entry: dict[str, Any],
+    entries: list[dict[str, Any]],
+    repo_dir: Path = REPO_DIR,
+    requested_retire_id: str = "",
+) -> dict[str, Any] | None:
+    """满槽资格赛的守擂候选：通用池满 4 槽且未显式指定 --retire 时，取末位淘汰候选的第一名。
+
+    专精（同英雄槽位迭代）或未满槽 / 各系列均唯一时不打资格赛，返回 None。
+    """
+    if new_entry.get("specialist_hero") or requested_retire_id:
+        return None
+    plans = pick_retire_entries(new_entry, entries, repo_dir)
+    if not plans:
+        return None
+    return plans[0][0]
+
+
+def qualifier_passed(score: float) -> bool:
+    """资格赛判定：新模型对守擂候选的得分率（胜1平0.5）严格大于 0.5 才算胜出；平局守擂方留槽。"""
+    return float(score) > 0.5
+
+
+def run_qualifier(
+    *,
+    profile: dict[str, Any],
+    final_checkpoint: str | Path,
+    candidate: dict[str, Any],
+    games: int,
+    seed: int,
+    out_json: str | Path,
+    repo_dir: Path = REPO_DIR,
+    device: str = "cpu",
+) -> dict[str, Any]:
+    """满槽资格赛：新模型与守擂候选对打，得分率 > 0.5 才占槽。"""
+    report = evaluate_match(
+        profile,
+        candidate,
+        final_checkpoint,
+        out_json,
+        games=games,
+        seed=seed,
+        repo_dir=repo_dir,
+        device=device,
+    )
+    summary = summarize_match(report, candidate)
+    score = float(summary.get("score") or 0.0)
+    return {
+        "opponent_id": str(candidate.get("id") or ""),
+        "opponent_strength": pool_strength(candidate, repo_dir),
+        "games": int(summary["games"]),
+        "wins": int(summary["wins"]),
+        "losses": int(summary["losses"]),
+        "draws": int(summary["draws"]),
+        "win_rate": float(summary["win_rate"]),
+        "score": score,
+        "wilson_95": summary.get("wilson_95"),
+        "threshold": 0.5,
+        "passed": qualifier_passed(score),
+        "report": rel_path(out_json, repo_dir),
+        "seed": int(seed),
+    }
+
+
+def export_policy_file(
+    *,
+    repo_dir: Path,
+    final_checkpoint: Path,
+    out_json: Path,
+    new_id: str,
+    label: str,
+    description: str,
+    specialist_hero: str = "",
+    temperature: float = 1.0,
+    random_action_rate: float = 0.0,
+    random_buy_rate: float = 0.0,
+) -> None:
+    """调用 export_weights.py 把检查点导出为可上池的策略 JSON 并校验格式。"""
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    export_cmd = [
+        sys.executable,
+        str(Path(repo_dir) / "sim" / "export_weights.py"),
+        "--checkpoint",
+        str(final_checkpoint),
+        "--out",
+        str(out_json),
+        "--id",
+        new_id,
+        "--label",
+        label,
+        "--description",
+        description,
+        "--temperature",
+        str(temperature),
+        "--random-action-rate",
+        str(random_action_rate),
+        "--random-buy-rate",
+        str(random_buy_rate),
+    ]
+    if specialist_hero:
+        export_cmd += ["--specialist-hero", str(specialist_hero)]
+    export_proc = subprocess.run(
+        export_cmd,
+        cwd=str(repo_dir),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if export_proc.returncode != 0 or not out_json.exists():
+        raise RuntimeError(f"权重导出失败：{export_proc.stderr[-1200:]}")
+    try:
+        validate_exported_policy(out_json, repo_dir)
+    except Exception:
+        out_json.unlink(missing_ok=True)
+        raise
+
+
+def archive_qualifier_loser(
+    *,
+    manifest: dict[str, Any],
+    manifest_path: Path,
+    backup_path: Path,
+    pool_dir: Path,
+    repo_dir: Path,
+    out_json: Path,
+    new_id: str,
+    candidate_id: str,
+    qualifier: dict[str, Any],
+    ts: str,
+) -> dict[str, Any]:
+    """资格赛落败：把新权重移入 _retired/，只往 manifest.retired 追加记录，池内模型保持不变。"""
+    retired_dir = pool_dir / "_retired"
+    retired_dir.mkdir(parents=True, exist_ok=True)
+    retired_copy = retired_dir / out_json.name
+    if out_json.exists():
+        if retired_copy.exists():
+            retired_copy.unlink()
+        shutil.move(str(out_json), str(retired_copy))
+    updated_manifest = json.loads(json.dumps(manifest))
+    updated_manifest.setdefault("retired", [])
+    reason = (
+        f"满槽资格赛落败：{qualifier['games']} 局对守擂候选 {candidate_id} "
+        f"得分率 {qualifier['score']:.4f}（守擂方留槽）"
+    )
+    updated_manifest["retired"].append({"id": new_id, "reason": reason, "at": ts})
+    updated_manifest["updated_at"] = ts
+    manifest_path.write_text(
+        json.dumps(updated_manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return {
+        "promoted": False,
+        "new_id": new_id,
+        "new_policy_file": rel_path(retired_copy, repo_dir),
+        "retired_ids": [],
+        "retired_scores": [],
+        "retired_policy_moved_to": [],
+        "retired_reason": [],
+        "qualifier": qualifier,
+        "qualified_out_by": candidate_id,
+        "manifest_backup": rel_path(backup_path, repo_dir),
+        "updated_at": ts,
+        "restart_required": "随机池未变化，无需重启",
+    }
 
 
 def sanitize_model_base(raw: str) -> str:
@@ -974,8 +1148,16 @@ def promote_to_pool(
     requested_new_base: str = "",
     requested_retire_id: str = "",
     ts: str = "",
+    qualifier_games: int = 0,
+    qualifier_seed: int | None = None,
+    device: str = "cpu",
 ) -> dict[str, Any]:
-    """导出新权重并写入随机池（同系列迭代替换）。返回纳池摘要。"""
+    """导出新权重并写入随机池（同系列迭代替换；通用满 4 槽时先打资格赛）。
+
+    ``qualifier_games > 0``、新模型为通用、未显式指定 ``--retire`` 且池已满 4 槽时，
+    新模型先与末位守擂候选对打 ``qualifier_games`` 局：得分率 > 0.5 才替换守擂候选入池，
+    否则新权重归档到 ``_retired/``、池内模型保持不变（返回 ``promoted=False``）。
+    """
     ts = ts or time.strftime("%Y%m%d-%H%M%S")
     manifest = load_manifest(manifest_path)
     entries = pool_entries_from_manifest(manifest, repo_dir)
@@ -1067,54 +1249,84 @@ def promote_to_pool(
         retire_plans = pick_retire_entries(new_entry, entries, repo_dir)
 
     # 备份 manifest 到本次训练目录，避免覆盖仓库内临时文件
+    run_dir.mkdir(parents=True, exist_ok=True)
     backup_path = run_dir / "manifest.before.json"
     backup_path.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
 
     out_json = pool_dir / f"{new_id}.json"
-    export_cmd = [
-        sys.executable,
-        str(Path(repo_dir) / "sim" / "export_weights.py"),
-        "--checkpoint",
-        str(final_checkpoint),
-        "--out",
-        str(out_json),
-        "--id",
-        new_id,
-        "--label",
-        label,
-        "--description",
-        description,
-        "--temperature",
-        "1.0",
-        "--random-action-rate",
-        "0.0",
-        "--random-buy-rate",
-        "0.0",
-    ]
-    if profile.get("specialist_hero"):
-        export_cmd += ["--specialist-hero", str(profile["specialist_hero"])]
-    export_proc = subprocess.run(
-        export_cmd,
-        cwd=str(repo_dir),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+    export_policy_file(
+        repo_dir=repo_dir,
+        final_checkpoint=final_checkpoint,
+        out_json=out_json,
+        new_id=new_id,
+        label=label,
+        description=description,
+        specialist_hero=str(profile.get("specialist_hero") or ""),
     )
-    if export_proc.returncode != 0 or not out_json.exists():
-        raise RuntimeError(f"权重导出失败：{export_proc.stderr[-1200:]}")
-    try:
-        validate_exported_policy(out_json, repo_dir)
-    except Exception:
-        out_json.unlink(missing_ok=True)
-        raise
+
+    # 满槽资格赛：通用池满 4 槽时，新模型必须在对打中战胜末位守擂候选才能占槽。
+    qualifier: dict[str, Any] | None = None
+    qualifier_plan = (
+        qualifier_candidate(new_entry, entries, repo_dir, requested_retire_id)
+        if qualifier_games > 0
+        else None
+    )
+    if qualifier_plan is not None:
+        opponent_ckpt = qualifier_plan.get("checkpoint_path")
+        if opponent_ckpt and Path(opponent_ckpt).exists():
+            print(
+                f"\n满槽资格赛：{new_id} vs 守擂候选 {qualifier_plan['id']}"
+                f"（{qualifier_games} 局，得分率 > 0.5 才占槽）…",
+                flush=True,
+            )
+            qualifier = run_qualifier(
+                profile=profile,
+                final_checkpoint=final_checkpoint,
+                candidate=qualifier_plan,
+                games=qualifier_games,
+                seed=(
+                    qualifier_seed
+                    if qualifier_seed is not None
+                    else 20261221 + 909
+                ),
+                out_json=run_dir / "qualifier.json",
+                repo_dir=repo_dir,
+                device=device,
+            )
+            print(
+                f"资格赛结果：{qualifier['games']} 局 胜 {qualifier['wins']} 负 {qualifier['losses']} "
+                f"平 {qualifier['draws']}，得分率 {qualifier['score']:.4f} → "
+                + (
+                    "新模型胜出，占槽"
+                    if qualifier["passed"]
+                    else "守擂成功，新模型未入池"
+                )
+            )
+            if not qualifier["passed"]:
+                return archive_qualifier_loser(
+                    manifest=manifest,
+                    manifest_path=manifest_path,
+                    backup_path=backup_path,
+                    pool_dir=pool_dir,
+                    repo_dir=repo_dir,
+                    out_json=out_json,
+                    new_id=new_id,
+                    candidate_id=str(qualifier_plan["id"]),
+                    qualifier=qualifier,
+                    ts=ts,
+                )
+        else:
+            print(
+                f"\n守擂候选 {qualifier_plan['id']} 缺少检查点，跳过资格赛，按末位淘汰直接替换"
+            )
 
     retire_ids = [str(entry["id"]) for entry, _ in retire_plans]
     if new_entry.get("specialist_hero"):
         retire_kind = "同英雄专精迭代"
+    elif retire_plans and qualifier is not None:
+        retire_kind = "通用模型满槽资格赛胜出"
     elif retire_plans:
         retire_kind = "通用模型末位淘汰"
     else:
@@ -1151,6 +1363,7 @@ def promote_to_pool(
         "retired_scores": [score for _, score in retire_plans],
         "retired_policy_moved_to": retired_copies,
         "retired_reason": retirement_reasons,
+        "qualifier": qualifier,
         "manifest_backup": rel_path(backup_path, repo_dir),
         "updated_at": ts,
         "restart_required": "重启游戏服务后新随机池生效",
@@ -1664,31 +1877,48 @@ def build_markdown_report(report: dict[str, Any]) -> str:
         lines += ["", "未购买：" + "、".join(never_bought)]
     promotion = report.get("promotion")
     if promotion:
-        retired_ids = promotion.get("retired_ids") or []
-        retired_scores = promotion.get("retired_scores") or []
-        retired_parts = [
-            f"`{rid}`"
-            + (
-                f"（强度分 {retired_scores[index]:.4f}）"
-                if index < len(retired_scores) and retired_scores[index] is not None
-                else ""
+        lines += ["", "## 随机池纳新", ""]
+        qualifier = promotion.get("qualifier")
+        if qualifier:
+            verdict = (
+                "新模型胜出，占槽"
+                if qualifier.get("passed")
+                else "守擂成功，新模型未入池"
             )
-            for index, rid in enumerate(retired_ids)
-        ]
-        replace_line = (
-            "- 同系列迭代替换：" + "、".join(retired_parts)
-            if retired_parts
-            else "- 同系列迭代替换：无（池内没有同系列旧模型，随机池 +1）"
-        )
-        lines += [
-            "",
-            "## 随机池纳新",
-            "",
-            f"- 新模型：`{promotion['new_id']}` → `{promotion['new_policy_file']}`",
-            replace_line,
-            f"- manifest 备份：`{promotion['manifest_backup']}`",
-            f"- 重启游戏服务后新随机池生效",
-        ]
+            lines.append(
+                f"- 满槽资格赛：{qualifier['games']} 局 vs 守擂候选 `{qualifier['opponent_id']}`，"
+                f"胜 {qualifier['wins']} / 负 {qualifier['losses']} / 平 {qualifier['draws']}，"
+                f"得分率 {qualifier['score']:.4f}（> 0.5 才占槽）→ {verdict}"
+            )
+        if not promotion.get("promoted", True):
+            lines += [
+                f"- 结果：资格赛落败，未纳入随机池（权重归档 `{promotion['new_policy_file']}`，"
+                f"守擂候选 `{promotion.get('qualified_out_by')}` 留槽）",
+                f"- manifest 备份：`{promotion['manifest_backup']}`",
+            ]
+        else:
+            retired_ids = promotion.get("retired_ids") or []
+            retired_scores = promotion.get("retired_scores") or []
+            retired_parts = [
+                f"`{rid}`"
+                + (
+                    f"（强度分 {retired_scores[index]:.4f}）"
+                    if index < len(retired_scores) and retired_scores[index] is not None
+                    else ""
+                )
+                for index, rid in enumerate(retired_ids)
+            ]
+            replace_line = (
+                "- 同系列迭代替换：" + "、".join(retired_parts)
+                if retired_parts
+                else "- 同系列迭代替换：无（池内没有同系列旧模型，随机池 +1）"
+            )
+            lines += [
+                f"- 新模型：`{promotion['new_id']}` → `{promotion['new_policy_file']}`",
+                replace_line,
+                f"- manifest 备份：`{promotion['manifest_backup']}`",
+                f"- 重启游戏服务后新随机池生效",
+            ]
     lines += [
         "",
         "## 说明",
@@ -1825,7 +2055,19 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--retire",
         default="",
-        help="指定要替换的同系列老模型 id（必须同系列：专精同英雄 / 通用同基础系列；默认按同系列规则自动选）",
+        help=(
+            "指定要替换的同系列老模型 id（必须同系列：专精同英雄 / 通用同基础系列；"
+            "指定后跳过满槽资格赛直接替换；默认按同系列规则自动选，通用满 4 槽时先打资格赛）"
+        ),
+    )
+    p.add_argument(
+        "--qualifier-games",
+        type=int,
+        default=1000,
+        help=(
+            "通用模型满 4 槽纳池时的满槽资格赛局数（新模型 vs 末位守擂候选，得分率 > 0.5 才占槽）；"
+            "默认 1000，0 表示关闭资格赛直接按末位淘汰替换；指定 --retire 时跳过资格赛"
+        ),
     )
     p.add_argument("--promote", action="store_true", help="训练完成后自动纳入随机池")
     p.add_argument("--no-promote", action="store_true", help="训练完成后不纳入随机池")
@@ -1851,7 +2093,7 @@ def parse_args() -> argparse.Namespace:
         type=str,
         default="",
         help=(
-            "动作预期训练（仅训练期）：如 3,0.05 或 3,5%;4,3%（小数 / 百分数均可，多个动作用分号隔开），"
+            "动作预期训练（仅训练期）：如 3,0.05 或 3,5%%;4,3%%（小数 / 百分数均可，多个动作用分号隔开），"
             "也可 all,0.05；把指定动作的平均出现概率拉向目标值"
         ),
     )
@@ -2143,7 +2385,13 @@ def run_training_session(
     else:
         entries = load_pool_entries(repo_dir)
         try:
-            retire_hint = build_retire_hint(profile, entries, repo_dir, args.retire)
+            retire_hint = build_retire_hint(
+                profile,
+                entries,
+                repo_dir,
+                args.retire,
+                qualifier_games=int(getattr(args, "qualifier_games", 0) or 0),
+            )
             answer = input(
                 f"\n是否将新检查点纳入当前人机对战随机池（{retire_hint}）？[y/N]: "
             ).strip().lower()
@@ -2168,6 +2416,34 @@ def run_training_session(
             answer = ""
         if answer:
             renamed_base = answer
+    qualifier_games = int(getattr(args, "qualifier_games", 0) or 0)
+    if (
+        do_promote
+        and auto_promote is None
+        and qualifier_games > 0
+        and not str(getattr(args, "retire", "") or "")
+        and not profile.get("specialist_hero")
+    ):
+        probe = {
+            "id": str(profile.get("id") or ""),
+            "family": str(profile.get("family") or ""),
+        }
+        cand = qualifier_candidate(probe, load_pool_entries(repo_dir), repo_dir)
+        if cand is not None:
+            try:
+                raw_games = input(
+                    f"\n通用池满 {GENERAL_SLOT_LIMIT} 槽：新模型需先与守擂候选 {cand['id']} "
+                    f"打资格赛（胜者占槽，守擂成功则新模型不入池）\n"
+                    f"资格赛局数（直接回车 = {qualifier_games}；"
+                    "输入 0 = 跳过资格赛，直接按末位淘汰替换）: "
+                ).strip()
+            except EOFError:
+                raw_games = ""
+            if raw_games:
+                try:
+                    qualifier_games = max(0, int(raw_games))
+                except ValueError:
+                    print(f"  无法识别，沿用默认 {qualifier_games} 局")
     if do_promote:
         print("\n正在纳入随机池（同系列迭代替换）…")
         promotion = promote_to_pool(
@@ -2187,6 +2463,9 @@ def run_training_session(
             requested_new_base=renamed_base,
             requested_retire_id=args.retire,
             ts=ts,
+            qualifier_games=qualifier_games,
+            qualifier_seed=args.seed + 909,
+            device=args.device,
         )
         report["promotion"] = promotion
         write_reports(run_dir, report)
@@ -2201,15 +2480,25 @@ def run_training_session(
             )
             for index, rid in enumerate(retired_ids)
         )
-        print(
-            f"已纳入随机池：{promotion['new_id']}（{promotion['new_policy_file']}）\n"
-            + (
-                f"已替换同系列旧模型：{retired_text}"
-                if retired_text
-                else "池内没有同系列旧模型，本次未淘汰（随机池 +1）"
+        if promotion.get("promoted", True):
+            print(
+                f"已纳入随机池：{promotion['new_id']}（{promotion['new_policy_file']}）\n"
+                + (
+                    f"已替换同系列旧模型：{retired_text}"
+                    if retired_text
+                    else "池内没有同系列旧模型，本次未淘汰（随机池 +1）"
+                )
             )
-        )
-        print("提示：重启游戏服务后新随机池生效。")
+            print("提示：重启游戏服务后新随机池生效。")
+        else:
+            print(
+                f"资格赛未通过，未纳入随机池：{promotion['new_id']}"
+                f"（权重已归档 {promotion['new_policy_file']}；"
+                f"守擂候选 {promotion.get('qualified_out_by')} 留槽）"
+            )
+            print(f"新检查点与训练报告仍保留在：{rel_path(run_dir, repo_dir)}")
+            print("继续训练可把新检查点作为主角：")
+            print(f"  {build_resume_command(rel_path(final_checkpoint, repo_dir), args)}")
     else:
         print("\n未纳入随机池；新检查点与训练报告已保留在本次运行目录（sim/runs/ 不进入 git）。")
         print("继续训练无需回到原模型，直接以上次新检查点为主角：")
@@ -2239,6 +2528,8 @@ def main() -> None:
         raise SystemExit("--games 必须大于 0")
     if args.eval_games <= 0:
         raise SystemExit("--eval-games 必须大于 0")
+    if args.qualifier_games < 0:
+        raise SystemExit("--qualifier-games 不能小于 0")
 
     repo_dir = REPO_DIR
     pool_dir = POOL_DIR

@@ -808,3 +808,238 @@ def test_resolve_recent_checkpoint_supports_latest_n_forms(tmp_path):
     assert qt.resolve_recent_checkpoint("tactician-v32-u1230", tmp_path) is None
     with pytest.raises(ValueError):
         qt.resolve_recent_checkpoint("latest9", tmp_path)
+
+
+def make_full_general_pool(tmp_path):
+    """构造满 4 槽的通用模型池夹具：moe / research / tactician-v31（有评分）/ tactician-v33（无评分）。"""
+    repo = tmp_path / "repo"
+    pool_dir = repo / "sim" / "weights" / "pool"
+    pool_dir.mkdir(parents=True)
+    models = [
+        ("moe-v14-u260", "moe", 0.61),
+        ("research-v3-u360", "research", 0.59),
+        ("tactician-v31-u1170", "tactician", 0.626),
+        ("tactician-v33-u1315", "tactician", None),
+    ]
+    manifest_models = []
+    for model_id, family, score in models:
+        (pool_dir / f"{model_id}.pt").write_bytes(b"ckpt")
+        (pool_dir / f"{model_id}.json").write_text("{}", encoding="utf-8")
+        item = {
+            "id": model_id,
+            "family": family,
+            "file": f"pool/{model_id}.json",
+            "checkpoint": f"sim/weights/pool/{model_id}.pt",
+        }
+        if score is not None:
+            item["combined"] = score
+        manifest_models.append(item)
+    manifest = {
+        "version": 1,
+        "models": manifest_models,
+        "specialists": [],
+        "retired": [],
+    }
+    manifest_path = pool_dir / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return repo, pool_dir, manifest_path, manifest
+
+
+def fake_export_policy(monkeypatch):
+    def fake_export(**kwargs):
+        out_json = Path(kwargs["out_json"])
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(json.dumps({"id": kwargs["new_id"]}), encoding="utf-8")
+
+    monkeypatch.setattr(qt, "export_policy_file", fake_export)
+
+
+def fake_eval_report(score: float):
+    def fake_eval(profile, opponent, model_checkpoint, out_json, *, games, seed, **kwargs):
+        Path(out_json).write_text(json.dumps({"games": games}), encoding="utf-8")
+        return {
+            "games": games,
+            "wins": int(round(score * games)),
+            "losses": games - int(round(score * games)),
+            "draws": 0,
+            "win_rate": score,
+            "score": score,
+            "wilson_95": [max(0.0, score - 0.03), min(1.0, score + 0.03)],
+            "mean_rounds": 9.0,
+        }
+
+    return fake_eval
+
+
+def test_qualifier_candidate_picks_weakest_non_unique_general_and_skips_others(tmp_path):
+    repo, _, _, manifest = make_full_general_pool(tmp_path)
+    entries = qt.pool_entries_from_manifest(manifest, repo)
+    # 满 4 槽：新 tactician 的守擂候选是末位（有评分的 v31，最弱）
+    cand = qt.qualifier_candidate(
+        {"id": "tactician-v34-u1400", "family": "tactician"}, entries, repo
+    )
+    assert cand is not None and cand["id"] == "tactician-v31-u1170"
+    # 显式 --retire 跳过资格赛
+    assert (
+        qt.qualifier_candidate(
+            {"id": "tactician-v34-u1400", "family": "tactician"},
+            entries,
+            repo,
+            requested_retire_id="tactician-v33-u1315",
+        )
+        is None
+    )
+    # 专精（同英雄槽位迭代）不打资格赛
+    assert (
+        qt.qualifier_candidate(
+            {"id": "specialist-paladin-v9-u1", "specialist_hero": "圣骑士"}, entries, repo
+        )
+        is None
+    )
+    # 未满 4 槽不打资格赛
+    assert (
+        qt.qualifier_candidate(
+            {"id": "tactician-v34-u1400", "family": "tactician"}, entries[:3], repo
+        )
+        is None
+    )
+    # 纳池提示区分是否带资格赛
+    hint = qt.build_retire_hint(
+        {"id": "tactician-v34-u1400", "family": "tactician"},
+        entries,
+        repo,
+        qualifier_games=1000,
+    )
+    assert "资格赛" in hint and "tactician-v31-u1170" in hint and "1000" in hint
+    plain = qt.build_retire_hint(
+        {"id": "tactician-v34-u1400", "family": "tactician"}, entries, repo
+    )
+    assert "资格赛" not in plain and "末位淘汰" in plain
+
+
+def test_qualifier_passed_requires_strict_majority():
+    assert qt.qualifier_passed(0.51) is True
+    assert qt.qualifier_passed(0.5) is False
+    assert qt.qualifier_passed(0.49) is False
+
+
+def test_promote_full_slots_runs_qualifier_and_replaces_candidate_on_win(
+    tmp_path, monkeypatch
+):
+    repo, pool_dir, manifest_path, _ = make_full_general_pool(tmp_path)
+    fake_export_policy(monkeypatch)
+    calls = []
+
+    def spy_eval(profile, opponent, model_checkpoint, out_json, *, games, seed, **kwargs):
+        calls.append({"opponent": opponent["id"], "games": games, "seed": seed})
+        return fake_eval_report(0.62)(
+            profile, opponent, model_checkpoint, out_json, games=games, seed=seed
+        )
+
+    monkeypatch.setattr(qt, "evaluate_match", spy_eval)
+    result = qt.promote_to_pool(
+        repo_dir=repo,
+        pool_dir=pool_dir,
+        manifest_path=manifest_path,
+        profile={"id": "tactician-v31-u1170", "base_id": "tactician-v31", "family": "tactician"},
+        final_checkpoint=repo / "sim/runs/quick-x/latest.pt",
+        final_update=1400,
+        run_dir=repo / "sim/runs/quick-x",
+        report_rel="report.json",
+        protagonist_id="tactician-v31-u1170",
+        sparring_ids=[],
+        trained_episodes=2000,
+        trained_updates=10,
+        ts="20261221-160000",
+        qualifier_games=1000,
+        qualifier_seed=123,
+    )
+    assert result["promoted"] is True
+    assert result["new_id"] == "tactician-v31-u1400"
+    assert result["retired_ids"] == ["tactician-v31-u1170"]
+    assert result["qualifier"]["opponent_id"] == "tactician-v31-u1170"
+    assert result["qualifier"]["passed"] is True
+    assert result["qualifier"]["score"] == pytest.approx(0.62)
+    assert result["qualifier"]["report"] == "sim/runs/quick-x/qualifier.json"
+    assert calls == [{"opponent": "tactician-v31-u1170", "games": 1000, "seed": 123}]
+    assert (pool_dir / "tactician-v31-u1400.json").exists()
+    assert not (pool_dir / "tactician-v31-u1170.json").exists()
+    assert (pool_dir / "_retired" / "tactician-v31-u1170.json").exists()
+    updated = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert [m["id"] for m in updated["models"]] == [
+        "moe-v14-u260",
+        "research-v3-u360",
+        "tactician-v33-u1315",
+        "tactician-v31-u1400",
+    ]
+    assert updated["retired"][-1]["id"] == "tactician-v31-u1170"
+    assert "资格赛胜出" in updated["retired"][-1]["reason"]
+
+
+def test_promote_full_slots_keeps_incumbent_when_new_model_loses_qualifier(
+    tmp_path, monkeypatch
+):
+    repo, pool_dir, manifest_path, manifest = make_full_general_pool(tmp_path)
+    fake_export_policy(monkeypatch)
+    monkeypatch.setattr(qt, "evaluate_match", fake_eval_report(0.47))
+    result = qt.promote_to_pool(
+        repo_dir=repo,
+        pool_dir=pool_dir,
+        manifest_path=manifest_path,
+        profile={"id": "tactician-v31-u1170", "base_id": "tactician-v31", "family": "tactician"},
+        final_checkpoint=repo / "sim/runs/quick-x/latest.pt",
+        final_update=1400,
+        run_dir=repo / "sim/runs/quick-x",
+        report_rel="report.json",
+        protagonist_id="tactician-v31-u1170",
+        sparring_ids=[],
+        trained_episodes=2000,
+        trained_updates=10,
+        ts="20261221-160000",
+        qualifier_games=1000,
+    )
+    assert result["promoted"] is False
+    assert result["new_id"] == "tactician-v31-u1400"
+    assert result["retired_ids"] == []
+    assert result["qualified_out_by"] == "tactician-v31-u1170"
+    assert result["qualifier"]["passed"] is False
+    assert (repo / result["qualifier"]["report"]).exists()
+    # 池内模型保持不变；新权重归档到 _retired/
+    assert not (pool_dir / "tactician-v31-u1400.json").exists()
+    assert (pool_dir / "_retired" / "tactician-v31-u1400.json").exists()
+    assert (pool_dir / "tactician-v31-u1170.json").exists()
+    updated = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert [m["id"] for m in updated["models"]] == [m["id"] for m in manifest["models"]]
+    assert updated["retired"][-1]["id"] == "tactician-v31-u1400"
+    assert "资格赛落败" in updated["retired"][-1]["reason"]
+
+
+def test_promote_skips_qualifier_when_games_zero(tmp_path, monkeypatch):
+    repo, pool_dir, manifest_path, _ = make_full_general_pool(tmp_path)
+    fake_export_policy(monkeypatch)
+
+    def fail_eval(*_args, **_kwargs):
+        raise AssertionError("qualifier_games=0 时不应调用 evaluate_match")
+
+    monkeypatch.setattr(qt, "evaluate_match", fail_eval)
+    result = qt.promote_to_pool(
+        repo_dir=repo,
+        pool_dir=pool_dir,
+        manifest_path=manifest_path,
+        profile={"id": "tactician-v31-u1170", "base_id": "tactician-v31", "family": "tactician"},
+        final_checkpoint=repo / "sim/runs/quick-x/latest.pt",
+        final_update=1400,
+        run_dir=repo / "sim/runs/quick-x",
+        report_rel="report.json",
+        protagonist_id="tactician-v31-u1170",
+        sparring_ids=[],
+        trained_episodes=2000,
+        trained_updates=10,
+        ts="20261221-160000",
+        qualifier_games=0,
+    )
+    assert result["promoted"] is True
+    assert result["qualifier"] is None
+    assert result["retired_ids"] == ["tactician-v31-u1170"]
