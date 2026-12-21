@@ -913,7 +913,7 @@ def test_qualifier_candidate_picks_weakest_non_unique_general_and_skips_others(t
         repo,
         qualifier_games=1000,
     )
-    assert "资格赛" in hint and "tactician-v31-u1170" in hint and "1000" in hint
+    assert hint == "通用池满 4 槽，新模型将与守擂模型打资格赛（胜者占槽；可自选守擂模型）"
     plain = qt.build_retire_hint(
         {"id": "tactician-v34-u1400", "family": "tactician"}, entries, repo
     )

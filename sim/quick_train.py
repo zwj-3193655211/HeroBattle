@@ -884,8 +884,8 @@ def build_retire_hint(
         return f"替换同英雄（{hero}）专精：{'、'.join(parts)}"
     if qualifier_games > 0:
         return (
-            f"通用池满 {GENERAL_SLOT_LIMIT} 槽，新模型将与守擂模型 {'、'.join(parts)} "
-            f"打 {qualifier_games} 局资格赛（胜者占槽；纳池时可自选守擂模型）"
+            f"通用池满 {GENERAL_SLOT_LIMIT} 槽，新模型将与守擂模型打资格赛"
+            "（胜者占槽；可自选守擂模型）"
         )
     return f"通用池满 {GENERAL_SLOT_LIMIT} 槽，末位淘汰：{'、'.join(parts)}"
 
