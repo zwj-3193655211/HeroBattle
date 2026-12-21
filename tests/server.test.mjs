@@ -58,6 +58,28 @@ test('cpolar 路径解析：显式路径优先，其次候选目录与 PATH，�
   );
 });
 
+test('内网穿透开关接口：默认关闭、找不到 cpolar 报错、stop 复位、未知操作被拒绝', async (t) => {
+  const { base } = await startTestServer(t);
+  const { post } = makeClient(base);
+  const prev = process.env.CPOLAR_PATH;
+  process.env.CPOLAR_PATH = path.join(os.tmpdir(), `no-such-cpolar-${Date.now()}.exe`);
+  t.after(() => {
+    if (prev === undefined) delete process.env.CPOLAR_PATH;
+    else process.env.CPOLAR_PATH = prev;
+  });
+  const status = await post('/api/tunnel', {});
+  assert.equal(status.ok, true);
+  assert.equal(status.status, 'off');
+  const missing = await post('/api/tunnel', { action: 'start' });
+  assert.equal(missing.ok, false);
+  assert.match(String(missing.error), /cpolar/);
+  const stopped = await post('/api/tunnel', { action: 'stop' });
+  assert.equal(stopped.ok, true);
+  assert.equal(stopped.status, 'off');
+  const bad = await post('/api/tunnel', { action: 'whatever' });
+  assert.equal(bad.ok, false);
+});
+
 test('完整流程：建房 → 加入 → 选将 → 买装备 → 对战至结算 → 再来一局 → 离开', async (t) => {
   const { base } = await startTestServer(t);
   const { post, state } = makeClient(base);

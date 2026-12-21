@@ -1,14 +1,95 @@
 {
   "name": "herobattle",
+  "productName": "英雄对决",
   "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "英雄对决 · 局域网/热点联机网页版（手机电脑浏览器通用，Node.js 零依赖房主）",
+  "author": "jevon",
+  "main": "electron/main.mjs",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "desktop": "electron .",
+    "desktop:dir": "electron-builder --win --x64 --dir",
+    "desktop:build": "electron-builder --win --x64"
   },
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.zwj.herobattle",
+    "productName": "英雄对决",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "server.mjs",
+      "game.mjs",
+      "ai.mjs",
+      "store.mjs",
+      "selfplay.mjs",
+      "sim/hb-env.mjs",
+      "sim/weights/**/*.json",
+      "public/**/*",
+      "favicon.ico",
+      "package.json"
+    ],
+    "extraFiles": [
+      {
+        "from": "desktop-tunnel.ps1",
+        "to": "."
+      },
+      {
+        "from": "desktop-tunnel.cmd",
+        "to": "."
+      },
+      {
+        "from": "install-cpolar.ps1",
+        "to": "."
+      },
+      {
+        "from": "install-cpolar.cmd",
+        "to": "."
+      },
+      {
+        "from": "docs/DESKTOP_TUNNEL.md",
+        "to": "."
+      }
+    ],
+    "asar": true,
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "HeroBattle-${version}-portable.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "HeroBattle-${version}-setup.exe",
+      "shortcutName": "英雄对决",
+      "uninstallDisplayName": "英雄对决 HeroBattle"
+    }
   }
 }

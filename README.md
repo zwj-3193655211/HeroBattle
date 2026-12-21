@@ -6,15 +6,27 @@
 
 ## 目录
 
+- [文档导航](#文档导航)
 - [画面预览](#画面预览)
 - [快速开始](#快速开始)
+- [桌面版打包（Windows exe）](#桌面版打包windows-exe)
 - [玩法速览](#玩法速览)
 - [功能特性](#功能特性)
 - [目录结构](#目录结构)
 - [技术要点](#技术要点)
 - [运行测试](#运行测试)
 - [AI 训练与导出（离线）](#ai-训练与导出离线)
-- [延伸阅读](#延伸阅读)
+- [旧版（Python 终端版）](#旧版python-终端版)
+
+## 文档导航
+
+| 文档 | 面向 | 内容 |
+|---|---|---|
+| `README.md`（本文件） | 玩家 / 部署 | 画面预览、快速开始、cpolar 穿透、桌面版打包、玩法速览、目录结构与技术要点 |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 开发者 | 环境与常用命令、模块职责地图、已冻结的规则数值、HTTP 接口与 SSE、`hb-env` 协议、测试、踩坑与约束、下一步 |
+| [docs/AI_TRAINING.md](docs/AI_TRAINING.md) | 训练 / 调模型 | 训练体系总览、当前随机池与纳池规则、常用命令、训练历程、复盘结论与未验证项 |
+| [docs/QUICK_TRAIN.md](docs/QUICK_TRAIN.md) | 第一次用训练脚本 | 一键训练交互步骤、报告解读、动作强化与预期训练、改名纳池、FAQ |
+| [docs/DESKTOP_TUNNEL.md](docs/DESKTOP_TUNNEL.md) | 桌面版玩家 | 桌面版内网穿透（cpolar）一次性准备、脚本用法、FAQ |
 
 ## 画面预览
 
@@ -139,6 +151,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\stop-background.ps1 -Ports
 
 它会关掉：监听指定端口的游戏服务（含它拉起的 cpolar 隧道）、训练 / 评估的 Python 进程、训练用的 Node worker，以及仓库目录下启动的 Node 进程。其它项目的进程不受影响。
 
+## 桌面版打包（Windows exe）
+
+除了「房主用 Node 起服务 + 浏览器访问」，也可以用 Electron 打成桌面版，双击即玩（玩家不需要装 Node，也不需要自己开浏览器）。桌面版内嵌同一个 `server.mjs`：`electron/main.mjs` 调 `createHeroServer()` 起本机服务，再开应用窗口加载 `http://127.0.0.1:<随机空闲端口>`；存档写到 `%APPDATA%\HeroBattle\data`（通过 `HEROBATTLE_DATA_DIR` 重定向，安装目录只读也没问题）。
+
+- **保留同一 Wi-Fi / 手机热点局域网直连**：服务监听 `0.0.0.0`，大厅里照常显示并复制「局域网地址 + 房间号」，同一网络的手机/电脑用浏览器打开即可加入（首次启动允许 Windows 防火墙提示）。
+- **内网穿透（cpolar，可选）**：默认不开启。房主电脑装好 cpolar 并配置 authtoken 后，双击配套脚本 `desktop-tunnel.cmd` 就能给正在运行的桌面版开启/关闭穿透，成功后大厅会显示公网地址与复制按钮；也可以在启动时加 `--tunnel` 参数或设置环境变量 `HEROBATTLE_TUNNEL=1`。详细步骤见 [docs/DESKTOP_TUNNEL.md](docs/DESKTOP_TUNNEL.md)。
+- Steam 上架尚未接入 Steamworks（成就 / 云存档 / 联机），当前产物是本地单机 + 局域网直连 + 可选 cpolar 穿透的桌面版。
+
+```powershell
+npm install                      # 安装 Electron 与 electron-builder（devDependencies）
+npm run desktop                  # 开发模式直接运行桌面窗口
+npm run desktop:build            # 打包到 release/（便携版 + NSIS 安装包）
+```
+
+产物（`release/` 已被 `.gitignore` 忽略）：
+
+- `release/HeroBattle-<版本>-portable.exe`：免安装便携版
+- `release/HeroBattle-<版本>-setup.exe`：NSIS 安装包（可选安装目录、创建「英雄对决」快捷方式，安装目录自带配套脚本与说明）
+- `desktop-tunnel.cmd` / `desktop-tunnel.ps1`：桌面版配套的内网穿透开关脚本（便携版把它和 exe 放同一文件夹即可用；安装包已内置）
+
+打包内容：`electron/`、`server.mjs`、`game.mjs`、`ai.mjs`、`store.mjs`、`selfplay.mjs`、`sim/hb-env.mjs`、`sim/weights/**/*.json`、`public/`、`favicon.ico`；应用图标 `build/icon.ico`；打包配置在 `package.json` 的 `build` 字段。
+
 ## 玩法速览
 
 - **30 回合**，打满按「当前生命 / 初始生命」比例判定；血量归零即败；双方同时归零为「玉石俱焚」。
@@ -211,8 +245,13 @@ public/
   stage.js          2D 像素战斗舞台（Canvas 2D 角色、技能特效、飘字、印章、合成音效）
   title-duel.png / title.png / bluff.png / valley.png / icons.png / crest.png   像素风标题、背景与界面贴图
   app.js            客户端逻辑（原生 JS，无依赖）
-docs/screenshots/   README 使用的游戏截图（大厅 / 选将 / 战斗 / 复盘）
-docs/QUICK_TRAIN.md 一键训练脚本使用说明（交互步骤、报告解读、动作强化与预期训练、改名纳池、陪练挑选提示、FAQ）
+docs/
+  DEVELOPMENT.md    开发者文档（环境与命令、模块职责、冻结规则、HTTP 接口、hb-env 协议、测试与约束）
+  AI_TRAINING.md    AI 训练文档（体系总览、当前随机池与纳池规则、常用命令、训练历程、复盘结论）
+  QUICK_TRAIN.md    一键训练脚本使用说明（交互步骤、报告解读、动作强化、改名纳池、FAQ）
+  DESKTOP_TUNNEL.md 桌面版内网穿透使用说明（一次性准备、脚本参数、手动 --tunnel、FAQ）
+  screenshots/      README 使用的游戏截图（大厅 / 选将 / 战斗 / 复盘）
+  promo/            宣传片素材
 sim/
   hb-env.mjs        无界面训练环境（复用 game.mjs，双座位同时选动作同时结算，JSON 行 worker 模式）
   bridge.py         Python 调用 Node worker 的 JSON 行客户端
@@ -235,14 +274,15 @@ sim/
   human_data.py     真人素材加载、规则特征校正与带权训练张量
   selfplay_data.py  模型互搏 gzip 轨迹读取、标签/概率/终局胜负张量与统计
 tests/              node:test / pytest 自动化测试（规则 + 联机 + 人机 + 训练环境 + JS 推理）
+electron/main.mjs   Electron 桌面版主进程（内嵌启动 server.mjs 并用窗口加载本机地址，--tunnel 可选开启穿透）
+desktop-tunnel.ps1 / .cmd  桌面版配套：为运行中的桌面版开启/关闭 cpolar 内网穿透（读 runtime.json 找端口）
+build/icon.ico      桌面版应用图标（多尺寸 ico，electron-builder 使用）
+release/            electron-builder 打包产物（便携 exe / 安装包，已忽略提交）
 play.cmd            Windows 双击启动脚本（自动开房主 + 自动内网穿透）
 quick-train.cmd     Windows 双击一键训练入口（调用 sim/quick_train.py）
 install-cpolar.ps1 / .cmd  可选：一键下载 cpolar 到 tools\cpolar\（仅跨网络联机时房主需要）
 stop.cmd            Windows 双击关闭脚本（关服务 + 训练 + 穿透）
 stop-background.ps1 关闭后台进程的脚本本体（支持 -DryRun / -Ports）
-HANDOFF.md          规则、接口与开发细节交接
-HANDOFF_AI_TRAINING_LATEST.md  最新 AI 训练交接（96 维观测 / 多购买序列 / 换池记录）
-RETRO_RL_PRACTICE.md 强化学习实践复盘（失败归因、停训指标、奖励设计、MoE / 专精 / 规则 / 256×256 探索）
 main.py 等          旧版 Python 终端游戏（保留，可单机运行 python main.py）
 ```
 
@@ -253,181 +293,76 @@ main.py 等          旧版 Python 终端游戏（保留，可单机运行 pytho
 - **结构化战报**：规则引擎每回合除文本 `lines` 外还产出 `events`（攻击 / 暴击 / 完全格挡 / 格挡反击 / 击穿 / 穿隙、技能、祈福、恢复、打断）与双方 `actions`，随状态一起推送；前端 `stage.js` 据此逐条演出，文本战报与旧接口保持兼容。
 - **无界面训练环境** `sim/hb-env.mjs`：直接 import `game.mjs`，`env.reset({ heroes, skills, seed })` 后每回合 `env.step([seat0动作, seat1动作])` 同时结算；动作可带 `{ action, buy/buys }` 在回合前买装备（不限购）。观测为每座位 **96 维**特征（原 41 维 + 双方行动 / 购买 / 技能历史 54 维 + 购买序列槽位 1 维）+ 5 动作掩码 + 9 件装备购买掩码；`node sim/hb-env.mjs --worker` 后可用 JSON 行与 Python 训练进程通信（支持 `meta` / `reset` / `step` / `vec_reset` / `vec_step`）。
 - **人机推理与模型池**：训练端导出的权重放在 `sim/weights/pool/` 并由 `manifest.json` 登记。
-  - **池成员以 `manifest.json` 为准**：`models` 是通用模型（共 4 个槽位 = 3 个系列各 1 个保底 + 1 个浮动位，满 4 槽后再纳新通用要先打满槽资格赛：与守擂模型对打、得分率 > 0.5 才占槽；守擂模型是任意可被替换的旧通用模型，不要求同系列，默认取强度分最弱的末位候选，可自选，当前 4 个：`moe-v14-u260`（MoE 全英雄：共享 256×256 主干 + 每英雄 32 宽专家头，按观测里 `self_trait_<id>` one-hot 硬路由，一个文件覆盖 7 个英雄）、`research-v3-u360`、`tactician-v33-u1315`、`moe-v14-u290`（`tactician-v31-u1170` 在 `_retired/`）；`specialists` 是英雄专精（带 `specialist_hero` 字段，固定绑定英雄、技能随机，每位英雄 1 个专精槽，当前 7 份，圣骑士为 `specialist-paladin-v8-u1634`）；外加不依赖权重文件的规则模型 `berserker-rule`。一键训练纳池：专精只替换同英雄旧专精（每位英雄 1 槽）；通用入池后不超过 4 个时不淘汰，超过 4 个时先在「非系列唯一」（该系列还有别的模型；新模型同系列的旧模型也算，因为新模型会补上该系列名额）的旧通用模型里按强度分选出最弱的守擂候选（无评分排最后），新模型默认与它对打 1000 局资格赛（`--qualifier-games` 可调，0 关闭，`--retire` 指定替换时跳过；守擂模型可在纳池交互里从候选列表选择，命令行用 `--qualifier-opponent` 指定，不要求与新模型同系列），得分率（胜 1 平 0.5）> 0.5 才替换它占槽，否则新权重归档 `pool/_retired/`、池子不变；每个系列（`moe` / `tactician` / `research`）始终至少留 1 个；若各系列都只剩 1 个（例如来了全新系列）则不淘汰，池子允许超过 12 个策略（旧权重移到 `pool/_retired/`）。
-  - 以上 12 个策略构成统一入口与后台互搏的随机池；抽到专精时 AI 固定使用其绑定英雄。对局进行中身份保密，结束后在战绩 / 复盘显示真实型号。旧 39 / 41 维单购买权重按特征名投影继续可用，旧 `sim/weights/{easy,normal,hard,research,counter,tactician}.json` 仅作兼容保留。
+  - **池成员以 `manifest.json` 为准**：`models` 是通用模型（4 个槽位 = `moe` / `research` / `tactician` 三个系列各 1 个保底 + 1 个浮动位）；`specialists` 是英雄专精（带 `specialist_hero` 字段，固定绑定英雄、技能随机，每位英雄 1 个专精槽）；外加不依赖权重文件的规则模型 `berserker-rule`。当前 12 个策略的最新名单见 [docs/AI_TRAINING.md §2](docs/AI_TRAINING.md#2-当前随机池以-simweightspoolmanifestjson-为准)。
+  - **纳池规则**：专精只替换同英雄旧专精（每位英雄 1 槽）；通用入池后不超过 4 个不淘汰，满 4 槽再纳新通用要先打**满槽资格赛**（守擂模型从可被替换的旧通用里选，不要求同系列；默认 1000 局、得分率 > 0.5 才占槽，否则新权重归档 `pool/_retired/`）；各系列始终至少留 1 个，池子可超过 4 通用 / 12 策略。细则见 [docs/AI_TRAINING.md §3](docs/AI_TRAINING.md#3-纳池规则simquick_trainpy)。
+  - 以上策略构成统一入口与后台互搏的随机池；抽到专精时 AI 固定使用其绑定英雄。对局进行中身份保密，结束后在战绩 / 复盘显示真实型号。旧 39 / 41 维单购买权重按特征名投影继续可用，旧 `sim/weights/{easy,normal,hard,research,counter,tactician}.json` 仅作兼容保留。
   - **购买策略**：输出 5 个行动，并按购买序列最多生成 4 个购买 token（0=停止，1..9=装备；每槽位按剩余金币收紧掩码，带槽位特征重新前向），完整购买列表记入 `buyIndices` / `items`；规则模型首回合可连续购买巨斧与铁甲。
   - **真人素材**：每次统一人机对局结束向 `data/human-decisions.jsonl` 追加一行 `herobattle-human-v1`，包含 96 维观测、合法掩码、人类购买与行动、AI 选择与概率、规则版本、回合局面和终局结果；`sim/human_data.py` 会把规则特征校正 / 升级后以低权重辅助损失（行为克隆）加入训练。
-- **后台模型互搏**：默认每 30 秒从 12 个内部策略中无放回随机抽两个不同策略，各随机 / 按配置选英雄与技能，复用当前规则完整打一局；每局向 `data/selfplay-decisions.jsonl.gz` 追加独立 gzip 成员（约明文五分之一大小），包含双方模型 id/update/权重指纹、逐回合 96 维观测、动作/购买掩码、实际动作与购买、模型概率、行为混合概率、logits、价值、事件和终局收益；`sim/selfplay_data.py` 可直接读取并汇总模型覆盖与标签张量。`GET /api/selfplay` 可查看运行状态、完成局数与最近一局摘要。
+- **后台模型互搏**：默认每 30 秒从当前随机池中无放回随机抽两个不同策略，各随机 / 按配置选英雄与技能，复用当前规则完整打一局；每局向 `data/selfplay-decisions.jsonl.gz` 追加独立 gzip 成员（约明文五分之一大小），包含双方模型 id/update/权重指纹、逐回合 96 维观测、动作/购买掩码、实际动作与购买、模型概率、行为混合概率、logits、价值、事件和终局收益；`sim/selfplay_data.py` 可直接读取并汇总模型覆盖与标签张量。`GET /api/selfplay` 可查看运行状态、完成局数与最近一局摘要。
 - **身份恢复**：加入房间后 token 存在浏览器 `localStorage`，刷新 / 锁屏重连后自动回到原座位。
 
 ### HTTP 接口一览
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| POST | `/api/create` | `{name}` 创建联机房间；`{name, mode:"ai"}` 创建统一人机房间并随机分配内部对手（旧 `difficulty` 参数会被忽略）；`duel:true` 开启决斗模式 |
-| POST | `/api/join` | `{name, room}` → `{room, token}` |
-| POST | `/api/select` | `{room, token, heroIndex, skillIndex}` |
-| POST | `/api/action` | `{room, token, action}`，action ∈ attack/skill/pray/heal/block |
-| POST | `/api/buy` | `{room, token, index}` |
-| POST | `/api/rematch` | `{room, token}` |
-| POST | `/api/leave` | `{room, token}` |
-| GET | `/api/state?room=&token=` | 当前状态快照 |
-| GET | `/api/info` | 端口、局域网地址、公网穿透地址 |
-| GET | `/api/selfplay` | 后台模型互搏状态、完成局数与最近一局摘要 |
-| GET | `/api/history?limit=50` | 历史战绩摘要列表（最新的在最前；AI 对手显示模型型号） |
-| GET | `/api/history/<id>` | 单局完整记录（含逐回合战报，用于复盘） |
-| GET | `/api/events?room=&token=` | SSE 状态推送 |
+完整接口表（联机房间 / 人机 / SSE / 历史 / 互搏 / 桌面版穿透 `/api/tunnel`）见 [docs/DEVELOPMENT.md §4](docs/DEVELOPMENT.md#4-http-接口与-sse)。
 
 ## 运行测试
 
 ```powershell
-node --test                                              # 100 项（规则 / 联机 / 人机 / 前端 / 训练环境 / JS 推理 / cpolar 路径解析）
-& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q        # 103 项（训练环境对拍 / 观测升级 / 多购买 / 数据读取 / 一键训练 / 动作强化与预期 / 满槽资格赛 / 规则基线评估）
+node --test                                              # 101 项（规则 / 联机 / 人机 / 前端 / 训练环境 / JS 推理 / cpolar 路径与 /api/tunnel）
+& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q        # 106 项（训练环境对拍 / 观测升级 / 多购买 / 数据读取 / 一键训练 / 动作强化与预期 / 满槽资格赛 / 规则基线评估）
 ```
 
 ## AI 训练与导出（离线）
 
-运行游戏不需要 Python；只有重新训练 AI 时才用到。本机训练环境为 `D:\mycuda\envs\mycuda\python.exe`（不改该环境依赖）。小网络下瓶颈是 Node 环境通信，CPU 实测明显快于 GPU（实测 256×256 网络 1 次更新 CPU 约 1.0 秒、CUDA 约 4.7 秒），脚本默认 `--device cpu`，需要时可显式传 `--device cuda`。
+运行游戏不需要 Python；只有重新训练 / 评估 AI 时才用到 `sim/` 工具链。本机训练环境为 `D:\mycuda\envs\mycuda\python.exe`（不改该环境依赖）。
+小网络下瓶颈是 Node 环境通信，**CPU 实测明显快于 GPU**（256×256 网络 1 次更新 CPU 约 1.0 秒、CUDA 约 4.7 秒），脚本默认 `--device cpu`，需要时可显式传 `--device cuda`。
+
+体系结构、当前随机池、纳池规则、全部训练命令、训练历程与复盘结论见 **[docs/AI_TRAINING.md](docs/AI_TRAINING.md)**；一键训练的完整图文步骤见 **[docs/QUICK_TRAIN.md](docs/QUICK_TRAIN.md)**。下面只留最常用的入口。
 
 ### 一键训练（快速微调）
-
-想直接挑一个现有模型继续训练、不用手敲一长串参数时，在项目目录运行：
 
 ```powershell
 python sim/quick_train.py
 # 或双击 quick-train.cmd
 ```
 
-> 面向新同学的完整图文步骤、报告解读与常见问题见 **[docs/QUICK_TRAIN.md](docs/QUICK_TRAIN.md)**，下面只列要点。
+流程：**选主角模型 → 选几个冻结陪练 → 可选动作强化 → 训练 2000 局 → 看报告 → 决定是否纳池**（不改游戏规则，不纳池不影响线上游戏）。
 
-脚本会列出当前随机池的全部训练模型及其检查点，依次让你选择：
+- **主角模型**：随机池编号 / 模型 id / 任意 checkpoint 路径 / `latest[N]`（最近第 N 次一键训练产物）；
+- **冻结陪练**：从池内其他模型多选（编号列表、范围、模型 id、`all`），每局只在所选陪练中抽取、陪练权重全程冻结，只有主角更新；专精陪练在训练环境里也按自己的专精英雄出场（`--anchor-heroes`），与评估对位一致；
+- **动作强化（可选，仅训练期）**：`1` 动作奖励强化（动作「成功」时额外加训练奖励，支持 attack/skill/pray/heal/block 任意动作）、`2` 动作预期训练（把指定动作的平均出现概率拉向目标值，目标可写小数 `0.05` 或百分数 `5%`）；写法为 `动作,数值`，多个动作用分号隔开（`3,0.03`、`3,0.03;4,0.04`、`pray,0.03`）；**只改训练期信号，不改游戏规则**；
+- **训练局数**：默认 2000 局（约 15 次 PPO 更新、CPU 约 30～45 秒，`--games` 可调）。
 
-1. **主角模型**：随机池编号 / 模型 id / 任意 checkpoint 路径 / `latest[N]`（自动识别 MoE、专精英雄与网络宽度）；
-2. **冻结陪练模型**：从随机池的其他模型中多选（编号列表、范围、模型 id、`all`），训练时每局只在所选陪练中均匀抽取，陪练权重全程冻结，只更新主角模型；专精陪练在训练环境里也按自己的专精英雄出场（`--anchor-heroes`），与评估对位一致；
-3. **动作强化（可选）**：直接回车=跳过，直接进行普通训练；可多选 `1` 动作奖励强化（训练期动作“成功”时额外加奖励，支持 attack/skill/pray/heal/block 任意动作）、`2` 动作预期训练（训练期把指定动作的平均出现概率拉向目标值，可多选动作，目标值可写小数 `0.05` 或百分数 `5%`），进入子菜单选择动作并给出示例写法（写法为 `动作,数值`，多个动作用分号隔开，如 `3,0.03`、`3,0.03;4,0.04`、`pray,0.03`、`3,5%`；子菜单里的「只写一个动作再填统一值」方式一次只能填一个动作，多填或 `all` 会提示改用成对写法；直接回车=返回；见下文）；
-4. **训练局数**：默认 2000 局（约 15 次 PPO 更新、CPU 约 30～45 秒，可用 `--games` 调整）。
+产物在 `sim/runs/quick-<名称>-<时间>/`：`ckpt_<update>.pt` / `latest.pt`（检查点）、`report.md` / `report.json`（对阵各陪练胜率与 Wilson 95% CI、`berserker-rule` 规则基线、镜像对决、新旧自我对决、各出招概率与购买倾向）、`eval/*.json`（各项评估原始报告）。
 
-完成后在 `sim/runs/quick-<名称>-<时间>/` 产出：
+纳池时可选改名（沿用原基础名，或输入 `tactician-v33` 之类基础名生成 `tactician-v33-u<新update>`），随后导出权重到 `sim/weights/pool/` 并更新 `manifest.json`，**重启游戏服务后生效**；纳池规则（专精同英雄迭代 / 通用 4 槽 + 满槽资格赛）见 [docs/AI_TRAINING.md §3](docs/AI_TRAINING.md#3-纳池规则simquick_trainpy)。
 
-- `ckpt_<update>.pt` / `latest.pt`：新检查点；
-- `report.md` / `report.json`：对阵各陪练胜率（Wilson 95% CI）、规则模型基线（每轮固定与 `berserker-rule` 狂战士规则模型对打，默认同 `--eval-games` 局，`--rule-eval-games` 可调、0 关闭；不参与训练/纳池，仅作参考）、镜像对决（新模型 vs 新模型）与新旧自我对决（新模型 vs 训练前自己）胜率、各出招概率与购买装备倾向（每件装备的购买件数 `件/总局数`、约每几局买 1 件 / 每局约几件，按购买次数从高到低排序），以及本次使用的动作强化设置；
-- `eval/*.json`：每项评估的原始报告。
-
-最后脚本会询问是否把新检查点纳入当前人机对战随机池：选择纳入后可以**给新模型改名**（默认沿用原基础名如 `tactician-v31-u1200`；可输入 `tactician-v33` 生成 `tactician-v33-u1200`，方便多轮训练换世代命名），随后自动导出权重到 `sim/weights/pool/`、更新 `manifest.json`：专精只替换同英雄的旧专精（每位英雄 1 个专精槽，不会挤掉其他英雄或通用模型）；通用模型共 4 个槽位（3 个系列各 1 个保底 + 1 个浮动位），入池后不超过 4 个时不淘汰；满 4 槽再入池时先打满槽资格赛：守擂模型从可替换的旧通用模型里选（不要求同系列：包括有多余副本的浮动位模型和新模型同系列旧模型；系列唯一模型受保护；默认末位候选，交互列表可选或 `--qualifier-opponent` 指定），新模型与它默认对打 1000 局（`--qualifier-games` 可调，0 关闭，`--retire` 显式指定替换时跳过），新模型得分率（胜 1 平 0.5）> 0.5 才替换守擂模型占槽，否则新权重归档 `pool/_retired/`、池子不变；任何系列都不会被清空，各系列都只有 1 个时允许池子超过上限；被替换的旧权重 JSON 移入 `pool/_retired/`，manifest 备份保存在本次运行目录；**重启游戏服务后新随机池生效**。非交互可用 `--rename tactician-v33` 或 `--new-id <完整id>`。
-
-**训练完不退出，直接在当前界面继续**：纳池询问结束后进入下一步菜单（双击 `quick-train.cmd` 默认就是这种循环模式；只有异常退出才会暂停窗口）：
-
-1. 以上次新检查点为主角，沿用同样陪练与动作强化设置，再训一轮（继续训练；直接回车即选 1）；
-2. 重新选择主角 / 陪练 / 动作强化设置，开新一轮（主角列表里会多出刚生成的新检查点，也可输入 `latest`）；
-3. 查看上次训练报告；
-4. 退出脚本。
-
-带 `--yes` / `--promote` / `--no-promote` / `--dry-run` 时按非交互脚本运行，只执行一轮后自动退出。
-
-**动作强化（不改游戏规则）**（可组合；报告与 `report.json` 的 `action_shaping` 会记录配置，训练指标记录每次更新的 `pray_rate` / `pray_prob` / `action_target_probs` / `action_bonus_triggers`）：
-
-| 参数 | 生效阶段 | 做法与特点 |
-|---|---|---|
-| `--action-bonus 3,0.03`（或 `3,0.03;4,0.04`、`all,0.02`） | 仅训练期 | **动作奖励强化**：主角本回合选择的动作**成功**时额外加奖励。`attack`=未被完全格挡/平手且有实际伤害；`skill`=伤害或治疗量 > 0；`pray`/`heal`=未被打断（`success=true`）；`block`=选了格挡且对手普攻落在自己身上。只改训练奖励，不改规则数值。写法为「动作,数值」成对（动作为编号 1-5 / 英文名 / 中文名 / `all`，多个动作之间用分号 `;` 隔开；中文/英文逗号、分号可任意混用；数值可为负数表示惩罚；旧的 `pray=0.05` 写法仍兼容但不推荐） |
-| `--pray-bonus 0.05` | 仅训练期 | 旧参数，等价 `--action-bonus 3,0.05` |
-| `--action-target "3,0.05;4,3%"`（或 `pray,0.05;heal,3%`、`all,0.05`） | 仅训练期 | **动作预期训练**：对每个选中动作，在 PPO 损失里追加 `系数 × (可用回合里的平均动作概率 − 目标)²`；目标值支持小数 `0.05` 或百分数 `5%`（等价），只统计该动作未被掩码的回合；不保证精确等于目标 |
-| `--action-target-coef 1.5` | 仅训练期 | 动作预期辅助损失系数（默认 1.0，越大越用力拉向目标） |
-| `--pray-target 0.05` / `--pray-target-coef` | 仅训练期 | 旧参数，等价 `--action-target 3,0.05` / `--action-target-coef` |
-
-**小提示：想多练祈福/恢复？** 陪练完全由你按需求挑，没有内置预设。一个思路是选格挡收益高的专精当陪练（比如战士、圣骑士：`specialist-warrior-v8-u3680`、`specialist-paladin-v8-u1620`），对手频繁格挡时硬拼普攻不划算，模型更容易在训练里学会祈福攒钱与恢复续航；这两个专精会自动以对应英雄出场训练（`--anchor-heroes`）。可与动作奖励组合，例如 `--sparring specialist-warrior-v8-u3680,specialist-paladin-v8-u1620 --action-bonus "heal,0.04;pray,0.04"`。
-
-提示：`--teacher-prob` 的祈福教师只是把**陪练**换成祈福规则脚本，并不会直接提高主角的祈福概率，一键训练默认关闭。训练报告请同时看对阵各陪练胜率、镜像对决（应接近 50%）与新旧自我对决（应 > 50%），不要只看单一动作概率。
-
-非交互用法示例：
+训练与纳池询问结束后进入下一步菜单：以上次新检查点继续练 / 重新选择 / 查看报告 / 退出；`--yes` / `--promote` / `--no-promote` / `--dry-run` 为非交互单轮模式。常用参数：`--games`、`--eval-games`、`--rule-eval-games`、`--retire`、`--qualifier-games`、`--qualifier-opponent`、`--new-id` / `--rename`、`--device`、`--action-bonus` / `--action-target`、`--protagonist latest`。
 
 ```powershell
-python sim/quick_train.py --protagonist tactician-v33-u1315 --sparring all --games 2000 --eval-games 200 --no-promote --yes
-# 动作奖励强化 + 动作预期训练（写法为「动作,数值」，多个动作用分号隔开，预期值可写小数或百分数）：
-python sim/quick_train.py --protagonist latest --sparring all --games 2000 --no-promote --yes --action-bonus "heal,0.04;pray,0.03" --action-target "3,5%;4,3%"
-# 战士 + 圣骑士专精陪练：
-python sim/quick_train.py --protagonist 2 --sparring specialist-warrior-v8-u3680,specialist-paladin-v8-u1620 --games 2000 --no-promote --yes --action-bonus "heal,0.04;pray,0.04"
-# 纳池并改名为新世代（tactician-v33-u<新update>）：
+# 续训最近一次产物，不纳池
+python sim/quick_train.py --protagonist latest --sparring all --games 2000 --no-promote --yes
+# 动作奖励强化 + 动作预期训练
+python sim/quick_train.py --protagonist latest --sparring all --action-bonus "heal,0.04;pray,0.03" --action-target "3,5%;4,3%" --no-promote --yes
+# 战士 + 圣骑士专精陪练
+python sim/quick_train.py --protagonist 2 --sparring specialist-warrior-v8-u3680,specialist-paladin-v8-u1634 --no-promote --yes
+# 纳池并改名为新世代
 python sim/quick_train.py --protagonist 2 --sparring all --games 2000 --promote --yes --rename tactician-v33
 ```
 
-常用参数：`--games` 训练局数（默认 2000）、`--eval-games` 每项评估局数（默认 200）、`--rule-eval-games` 狂战士规则基线评估局数（默认同 `--eval-games`，0 关闭）、`--retire <模型id>` 指定淘汰对象（跳过资格赛直接替换）、`--qualifier-games` 满槽资格赛局数（默认 1000，0 关闭）、`--qualifier-opponent <模型id>` 满槽资格赛自选守擂模型（默认末位候选）、`--new-id <id>` / `--rename <基础名>` 指定纳池新模型名、`--device cpu|cuda|auto`、`--action-bonus` / `--pray-bonus` / `--action-target` / `--action-target-coef` 动作强化与预期训练、`--dry-run` 仅查看训练计划。
+### 当前随机池
 
-**未纳池时如何继续训练**：新检查点始终保存在 `sim/runs/quick-<名称>-<时间>/ckpt_<update>.pt`（同目录 `latest.pt` 是最新副本，`sim/runs/` 不进 git）。交互模式训练完在菜单选 `1` 即可直接以上次新检查点接着练；重启脚本或脚本化调用时，把该检查点作为主角即可，不必回到原模型：
+以 `sim/weights/pool/manifest.json` 为准，当前 12 个策略（11 个训练模型 + 规则模型 `berserker-rule`）：
 
-```powershell
-python sim/quick_train.py --protagonist latest --sparring all
-# 或指定路径：
-python sim/quick_train.py --protagonist sim/runs/quick-tactician-v32-20261221-122210/ckpt_1244.pt --sparring all
-```
+- **通用（4）**：`moe-v14-u290`（MoE 全英雄：共享 256×256 主干 + 每英雄 32 宽专家头，一个权重覆盖 7 英雄）、`research-v3-u431`、`tactician-v33-u1402`、`tactician-v33-u1447`
+- **英雄专精（7）**：`specialist-ranger-v8-u1760`、`specialist-mage-v8-u2500`、`specialist-berserker-v8-u1840`、`specialist-priest-v8-u2560`、`specialist-assassin-v8-u2380`、`specialist-warrior-v8-u3680`、`specialist-paladin-v8-u1634`
+- **内置规则**：`berserker-rule`（固定狂战士 + 沐浴神光，无权重文件）
 
-交互运行时，主角选择处也会列出最近几次一键训练产物，输入 `latest` 即可选中最近一次的新检查点（`latest2` / `latest#2` / `最近#2` 选最近第 N 次）；从该路径续训会自动沿用原模型的 base id（例如 `tactician-v32-u1244` 续训后仍归入 `tactician-v32`）。
+池内权重都来自 96 维观测 + 序列多购买环境；2026-12-21「铁壁 / 庇佑」等规则微调后部分权重按用户决定未重训、按新规则直接结算（`manifest.rule_note` / `models_note` 有记录），需要精确对位时用一键训练续训即可。名单与说明见 [docs/AI_TRAINING.md §2](docs/AI_TRAINING.md#2-当前随机池以-simweightspoolmanifestjson-为准)。
 
-随机池由 `sim/weights/pool/manifest.json` 定义，组成随一键训练纳池动态变化：
+### 其它训练命令
 
-- **通用模型**（`manifest.models`，4 个槽位 = 3 个系列保底 + 1 个浮动位，满槽纳新先打资格赛、得分率 > 0.5 才占槽、守擂模型可自选，当前 4 个）：`moe-v14-u260`、`research-v3-u360`、`tactician-v33-u1315`、`moe-v14-u290`（`tactician-v31-u1170` 已按满槽资格赛结果移入 `_retired/`）
-- **英雄专精**（`manifest.specialists`，每位英雄 1 个专精槽，当前 7 份）：`specialist-paladin-v8-u1634`、`specialist-ranger-v8-u1760`、`specialist-mage-v8-u2500`、`specialist-berserker-v8-u1840`、`specialist-priest-v8-u2560`、`specialist-assassin-v8-u2380`、`specialist-warrior-v8-u3680`
-- **内置规则**：`berserker-rule`
-
-当前共 **12 个隐藏内部对手**（不代表玩家可选档位；精确名单以 `manifest.json` 为准）。池内权重均来自 **96 维观测 + 序列多购买** 环境（v8 专精各 +300 更新；通用模型从旧 41 维权重按名迁移续训），后续通过一键训练纳池迭代成员（专精每位英雄 1 份、通用 4 槽保底 3 系列 + 1 浮动位，满 4 槽后新通用先与守擂模型打资格赛、得分率 > 0.5 才占槽；守擂默认强度末位候选、可自选，不要求同系列；如 `tactician-v33-u1315`、`specialist-paladin-v8-u1634`；被替换的旧权重在 `pool/_retired/`）。「泰坦之心 +3000→+2400 生命」与 2026-12-21「铁壁 / 守护庇佑」两次规则调整后按决定**未重训池内权重**（观测维度与字段未变，仍可加载；如需按新规则精确对位可用 `sim/quick_train.py` 续训）。详细记录见 `HANDOFF_AI_TRAINING_LATEST.md`，完整方法论复盘见 `RETRO_RL_PRACTICE.md`。
-
-以下用 `python` 指代本机 Python 环境（`D:\mycuda\envs\mycuda\python.exe`）：
-
-```powershell
-# 1. 自博弈基础训练（约 2 分钟，CPU）
-python sim/train_ppo.py --updates 400 --envs 64 --horizon 2048 --out sim/runs/ppo-selfplay
-
-# 2. 带历史锚点的联赛精修（防止只保留近期快照导致循环克制）
-python sim/train_ppo.py --resume sim/runs/ppo-selfplay/ckpt_0400.pt `
-  --anchors sim/runs/ppo-selfplay/ckpt_0150.pt sim/runs/ppo-selfplay/ckpt_0200.pt sim/runs/ppo-selfplay/ckpt_0300.pt sim/runs/ppo-selfplay/ckpt_0350.pt `
-  --anchor-prob 0.65 --updates 160 --entropy 0.04 --lr 0.0001 --out sim/runs/ppo-league
-
-# 3. 全 42 组合自适应续训（7 英雄 × 6 技能）
-python sim/train_ppo.py --resume sim/runs/ppo-combo-v3/ckpt_1100.pt `
-  --anchors sim/runs/ppo-combo-v3/ckpt_1000.pt sim/runs/ppo-combo-v3/ckpt_1100.pt `
-  --anchor-prob 0.4 --updates 100 --entropy 0.025 --lr 0.00005 `
-  --combos sim/combos.json --combo-explore 0.1 `
-  --adaptive-combos --combo-update-every 10 --combo-floor 0.35 `
-  --out sim/runs/ppo-adaptive-v7
-
-# 4. 固定种子评估（2000 局 + Wilson 95% 置信区间；加 --combos 按组合池选将）
-python sim/eval.py --model sim/runs/ppo-combo-v3/ckpt_1100.pt --opponent random --games 2000 --combos sim/combos.json
-
-# 5. 代际基线评估：候选模型同时对战 n-100、n-200、n-300
-python sim/generation_eval.py --model sim/runs/ppo-adaptive-v10/ckpt_1500.pt --games 1600
-
-# 6. 密集检查点矩阵：显著三循环、峰谷回退、maximin 与行动分布
-python sim/stop_eval.py matrix `
-  --checkpoints sim/runs/ppo-adaptive-v9/ckpt_1400.pt `
-                sim/runs/ppo-adaptive-v10/ckpt_1500.pt `
-                sim/runs/ppo-adaptive-v11/ckpt_1600.pt `
-                sim/runs/ppo-adaptive-v12/ckpt_1700.pt `
-  --games 1600 --jobs 4 --out-dir sim/runs/stop-eval/matrix-demo
-
-# 7. 候选质量门：对随机、历史基线、参考峰值与 42 组合自对弈
-python sim/stop_eval.py gate `
-  --candidate sim/runs/ppo-adaptive-v11/ckpt_1600.pt `
-  --baselines sim/runs/ppo-adaptive-v11/ckpt_1500.pt sim/runs/ppo-adaptive-v8/ckpt_1300.pt sim/runs/ppo-combo-v3/ckpt_1100.pt `
-  --reference sim/runs/ppo-adaptive-v9/ckpt_1400.pt `
-  --games 1600 --random-games 2000 --self-games 2000 --jobs 5
-
-# 8. 导出新的内部对手权重（不会在页面暴露身份）
-python sim/export_weights.py `
-  --checkpoint sim/runs/ppo-equipment-v27-counter-refine/ckpt_1120.pt --out sim/weights/counter.json `
-  --id counter --label counter --temperature 1.0
-```
-
-- `sim/runs/` 是本地训练产物，已被 `.gitignore` 忽略；运行时只读取 `sim/weights/pool/` 与 `sim/weights/*.json`。
-- `sim/combos.json` 覆盖 7 个英雄 × 6 个技能共 42 种组合，每个英雄等概率出场。传入 `--adaptive-combos` 时，训练器按各组合的平滑胜率调整该英雄内部的技能权重，并用 `--combo-floor` 保证所有技能仍有探索概率；权重快照写入运行目录的 `combo_weights.json`。
-- 固定代际基线保存在 `sim/baselines/ckpt_*.pt`（来源见 `sim/baselines/index.json`）。`sim/generation_eval.py` 读取候选 checkpoint 的更新编号，用同一种子分别对战 n-100、n-200、n-300；单看一条基线会受自博弈非传递性影响，应至少同时观察三代并配合全 42 组合循环赛与随机基准。
-- `sim/stop_eval.py` 的停训与质量门口径（历史训练阶段使用）：每 25 次更新保存并跑一次质量门，每 100 次或出现新高时对最近 6–8 个检查点跑完整两两矩阵。得分率按“胜 1、平 0.5、负 0”计算；“显著胜”要求得分率 95% CI 排除 50% 且胜负精确符号检验 p<0.05，只有 A>B、B>C、C>A 同时显著才记为三循环。连续 2 个门显著输给当前峰值且质量门失败即回退停训；连续 4 个门没有新显著峰值且 maximin 不提升即按平台期停训。历史候选更新内部 `hard.json` 的门槛为：对随机 ≥92%、42 组合自对弈英雄得分极差 ≤20pp、平局率 ≤15%、主导行动占比 ≤80%，且对替换前 hard 不显著落后；这些门槛不是当前统一入口的玩家档位规则。n-100 / n-200 / n-300 始终保留为诊断基线。
-- 历史稳健续训曾把内部 `hard.json` 从 1100 更新为 `ppo-robust-v16/ckpt_1125.pt`（旧权重备份在 `sim/weights/archive/hard-1100.json`），其固定种子质量门与复核数据见 `HANDOFF.md`；它只作兼容历史保留，页面不再暴露任何难度档位。
-
-## 延伸阅读
-
-- `RETRO_RL_PRACTICE.md`：强化学习实践复盘——失败归因、停训指标、奖励设计、MoE / 专精 / 规则 / 256×256 探索与可复用原则。
-- `HANDOFF_AI_TRAINING_LATEST.md`：最新 AI 训练交接——96 维观测、多购买序列、重训与换池记录、规则调整。
-- `HANDOFF.md`：规则数值、数据结构、`hb-env` 接口与开发细节。
-- `HANDOFF_SCRATCH_TRAINING.md`：早期实验的完整轨迹与数据。
+自博弈 / 联赛精修 / 42 组合自适应续训、固定种子评估、三代基线评估、密集矩阵与质量门、导出权重等命令与评估口径见 [docs/AI_TRAINING.md §4](docs/AI_TRAINING.md#4-常用命令)。`sim/runs/` 是本地训练产物，已被 `.gitignore` 忽略；运行时只读取 `sim/weights/pool/` 与 `sim/weights/*.json`。
 
 ## 旧版（Python 终端版）
 

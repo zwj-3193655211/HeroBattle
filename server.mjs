@@ -110,8 +110,8 @@ const tunnel = {
   child: null,
 };
 
-/** 运行时信息（端口等），供网页端展示 */
-const runtime = { port: null };
+/** 运行时信息（端口等），供网页端展示；Electron 桌面版嵌入启动时也会写入实际端口 */
+export const runtime = { port: null };
 
 /** 从 cpolar 的输出行里提取公网地址 */
 function parsePublicUrl(line) {
@@ -121,12 +121,18 @@ function parsePublicUrl(line) {
   if (m) return m[1];
   return null;
 }
+/** 启动中的隧道 Promise（避免并发重复拉起 cpolar） */
+let tunnelStartPromise = null;
 /**
  * 启动 cpolar http 隧道，返回 { publicUrl, error }。
  * cpolar 的原始输出会包含 authtoken 等敏感信息，因此只在内存里解析，绝不打印。
  */
-function startCpolar(exe, port, timeoutMs = 40000) {
-  return new Promise((resolve) => {
+export function startCpolar(exe, port, timeoutMs = 40000) {
+  if (tunnel.status === 'ready' && tunnel.publicUrl) {
+    return Promise.resolve({ publicUrl: tunnel.publicUrl, error: null });
+  }
+  if (tunnelStartPromise) return tunnelStartPromise;
+  tunnelStartPromise = new Promise((resolve) => {
     let child;
     try {
       child = spawn(exe, ['http', '-log=stdout', String(port)], {
@@ -202,22 +208,29 @@ function startCpolar(exe, port, timeoutMs = 40000) {
       tunnel.error = `cpolar 已退出（代码 ${code}）`;
       resolve({ publicUrl: httpsUrl || httpUrl, error: tunnel.error });
     });
+  }).finally(() => {
+    tunnelStartPromise = null;
   });
+  return tunnelStartPromise;
 }
 
 /** 关闭隧道子进程 */
-function stopCpolar() {
+export function stopCpolar() {
   const child = tunnel.child;
-  if (!child || child.killed) return;
-  try {
-    if (process.platform === 'win32') {
-      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-    } else {
-      child.kill('SIGTERM');
-    }
-  } catch { /* ignore */ }
+  if (child && !child.killed) {
+    try {
+      if (process.platform === 'win32') {
+        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      } else {
+        child.kill('SIGTERM');
+      }
+    } catch { /* ignore */ }
+  }
   tunnel.child = null;
   tunnel.status = 'off';
+  tunnel.publicUrl = null;
+  tunnel.error = null;
+  tunnelStartPromise = null;
 }
 
 class ApiError extends Error {
@@ -1176,6 +1189,40 @@ export function createHeroServer(options = {}) {
     const body = await readJson(req);
 
     switch (pathname) {
+      case '/api/tunnel': {
+        // 仅允许本机调用：给桌面版配套脚本 / 本机命令行开关穿透用（局域网玩家不能远程开关）
+        const remote = String(req.socket?.remoteAddress || '');
+        const isLocal = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+        if (!isLocal) throw new ApiError('内网穿透开关只允许在本机操作', 403);
+        const action = String(body.action || 'status').toLowerCase();
+        if (action === 'status') {
+          return sendJson(res, 200, {
+            ok: true,
+            status: tunnel.status,
+            publicUrl: tunnel.publicUrl,
+            error: tunnel.error,
+          });
+        }
+        if (action === 'stop') {
+          stopCpolar();
+          return sendJson(res, 200, { ok: true, status: tunnel.status, publicUrl: null, error: null });
+        }
+        if (action !== 'start') throw new ApiError('未知操作，需为 start / stop / status');
+        const explicit = String(body.cpolar || process.env.CPOLAR_PATH || '').trim() || null;
+        const exe = resolveCpolarPath(explicit);
+        if (!fs.existsSync(exe)) {
+          throw new ApiError('未找到 cpolar.exe：请先安装（install-cpolar.ps1）或设置 CPOLAR_PATH', 400);
+        }
+        const port = runtime.port || server.address()?.port;
+        if (!port) throw new ApiError('服务端口尚未就绪', 500);
+        const result = await startCpolar(exe, port);
+        return sendJson(res, 200, {
+          ok: !!result.publicUrl,
+          status: tunnel.status,
+          publicUrl: result.publicUrl,
+          error: result.error,
+        });
+      }
       case '/api/create': {
         const name = cleanName(body.name);
         const mode = body.mode === 'ai' ? 'ai' : body.mode === 'duel' ? 'duel' : 'pvp';

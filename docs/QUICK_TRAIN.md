@@ -43,21 +43,23 @@ python sim/quick_train.py
 
 ```text
 当前随机池模型（共 11 个训练模型，另含规则模型 berserker-rule）：
-   1. [通用] tactician-v31-u1170  (update 1170)  -> sim/runs/multibuy-tactician-v31/ckpt_1170.pt
-   2. [通用] moe-v14-u260  (update 260)  -> ...
-   3. [通用] research-v3-u360  (update 360)  -> ...
-   4. [通用] tactician-v33-u1315  (update 1315)  -> ...
+   1. [通用] moe-v14-u290  (update 290)  -> sim/runs/quick-moe-v14-20261221-150235/ckpt_0290.pt
+   2. [通用] research-v3-u431  (update 431)  -> sim/runs/quick-research-v3-20261221-154711/ckpt_0431.pt
+   3. [通用] tactician-v33-u1402  (update 1402)  -> sim/runs/quick-tactician-v33-20261221-160909/ckpt_1402.pt
+   4. [通用] tactician-v33-u1447  (update 1447)  -> sim/runs/quick-tactician-v33-20261221-161551/ckpt_1447.pt
    ...
-  11. [专精·战士] specialist-warrior-v8-u3680  (update 3680)  -> ...
+  11. [专精·圣骑士] specialist-paladin-v8-u1634  (update 1634)  -> ...
 最近的一键训练产物（输入 latest / latest2 / latest#2 选择最近第 N 次，或输入路径）：
-  [latest] sim/runs/quick-tactician-v32-20261221-123653/latest.pt  （...）
+  [latest] sim/runs/quick-tactician-v33-20261221-161551/latest.pt  （...）
 选择主角模型（编号 / 模型 id / checkpoint 路径 / latest[N]，直接回车=1）:
 ```
+
+> 名单随纳池动态变化，以上只是某次快照；以脚本列表与 `sim/weights/pool/manifest.json` 为准。
 
 可以输入：
 
 - **编号**：如 `2`（选随机池第 2 个模型）；
-- **模型 id**：如 `tactician-v31-u1170`；
+- **模型 id**：如 `tactician-v33-u1447`；
 - **检查点路径**：如 `sim/runs/quick-xxx/ckpt_1178.pt`（适合继续训练之前未纳池的产物）；
 - **最近产物**：`latest`（最近一次）、`latest2` / `latest#2` / `最近#2`（最近第 2 次）……。
 
@@ -68,7 +70,7 @@ python sim/quick_train.py
 ```text
 可选陪练模型（冻结，不参与训练）：
    1. ...
-   3. research-v3-u360
+   3. research-v3-u431
    ...
 选择陪练模型（编号列表如 1,3,5 / 模型 id / all；直接回车=除主角外全部）:
 ```
@@ -132,14 +134,14 @@ python sim/quick_train.py
 
 ```text
 一键训练计划
-主角模型：tactician-v31-u1170（通用，update 1170）
-主角检查点：sim/runs/multibuy-tactician-v31/ckpt_1170.pt
-冻结陪练（2 个）：specialist-warrior-v8-u3680, specialist-paladin-v8-u1620
-陪练英雄固定：specialist-warrior-v8-u3680→战士、specialist-paladin-v8-u1620→圣骑士
+主角模型：tactician-v33-u1447（通用，update 1447）
+主角检查点：sim/runs/quick-tactician-v33-20261221-161551/ckpt_1447.pt
+冻结陪练（2 个）：specialist-warrior-v8-u3680, specialist-paladin-v8-u1634
+陪练英雄固定：specialist-warrior-v8-u3680→战士、specialist-paladin-v8-u1634→圣骑士
 训练局数：2000 局（target-games，达到后停止）
 评估：每个陪练 200 局 + 狂战士规则基线（berserker-rule）200 局 + 镜像对决 + 新旧自我对决
 动作强化：动作奖励强化：pray +0.040、heal +0.040（仅训练期）
-输出目录：sim/runs/quick-tactician-v31-20261221-150000
+输出目录：sim/runs/quick-tactician-v33-20261221-170000
 开始训练？[Y/n]:
 ```
 
@@ -150,23 +152,23 @@ python sim/quick_train.py
 训练+评估结束后会打印报告摘要并把完整报告写入运行目录，然后询问：
 
 ```text
-是否将新检查点纳入当前人机对战随机池（替换同英雄（圣骑士）专精：specialist-paladin-v8-u1620（强度分 0.6741））？[y/N]: y
+是否将新检查点纳入当前人机对战随机池（替换同英雄（圣骑士）专精：specialist-paladin-v8-u1634（强度分 …））？[y/N]: y
 
-新模型名（直接回车沿用，新 id = tactician-v31-u1200；可改基础名如输入 tactician-v33 → tactician-v33-u1200）:
+新模型名（直接回车沿用，新 id = tactician-v33-u1463；可改基础名如输入 tactician-v34 → tactician-v34-u1463）:
 ```
 
 - 输入 `y` 后会再问一次**新模型名**（可选改名）：
-  - 直接回车：沿用原基础名，新 id = `tactician-v31-u1200`；
-  - 输入新基础名（如 `tactician-v33`）：新 id = `tactician-v33-u1200`（自动补 `-u<新update>`）；
-  - 输入带 `-u<数字>` 后缀的完整 id（如 `tactician-v33-u1200`）：按完整 id 使用；
-  - 提示行会显示推荐的下一个版本名（如从 `tactician-v32` 推荐 `tactician-v33`），训练多轮后可以换世代命名。
+  - 直接回车：沿用原基础名，新 id = `tactician-v33-u1463`；
+  - 输入新基础名（如 `tactician-v34`）：新 id = `tactician-v34-u1463`（自动补 `-u<新update>`）；
+  - 输入带 `-u<数字>` 后缀的完整 id（如 `tactician-v34-u1463`）：按完整 id 使用；
+  - 提示行会显示推荐的下一个版本名（如从 `tactician-v33` 推荐 `tactician-v34`），训练多轮后可以换世代命名。
 - 随后导出权重到 `sim/weights/pool/<新id>.json`，更新 `manifest.json`：专精按**同英雄迭代**（同英雄多份副本会一并清理，每位英雄只保留 1 个专精槽）；通用模型共 4 个槽位：`moe` / `tactician` / `research` 三个系列各 1 个保底，第 4 个是浮动位（可放某系列的第二份副本）。入池后通用不超过 4 个不淘汰；满 4 个再入池时走**满槽资格赛**（通用 4 槽共享，不是「同系列才替换」）：
   - 先列出**可守擂的旧通用模型**：只要替换后它所属系列仍至少留 1 个即可，包括有多余副本的浮动位模型，以及与新模型同系列的旧模型（新模型会补上该系列名额）；系列唯一的旧模型受保护、不可守擂。默认按强度分从弱到强选最弱的末位候选（无评分排最后）；交互纳池时会列出候选，可输入编号或模型 id 自选守擂模型（直接回车 = 默认末位候选），命令行用 `--qualifier-opponent <模型id>`；
   - 新模型与守擂模型打资格赛（默认 1000 局，交互时会问「资格赛局数」：直接回车 = 默认，输入 0 = 跳过资格赛直接替换所选守擂模型；命令行用 `--qualifier-games`，指定 `--retire` 时跳过资格赛直接替换指定模型）；
   - 新模型得分率（胜 1 平 0.5）**严格大于 0.5** 才算胜出：胜出则替换守擂模型占槽；否则守擂成功，新权重移到 `pool/_retired/` 并在 manifest 的 `retired` 记录「满槽资格赛落败」，池内模型保持不变（新检查点仍在 `sim/runs/quick-*/`，可以继续调参再训）；
   - 每个系列始终至少留 1 个模型，不会因为被淘汰而失去再训练的起点；各系列都只有 1 个时（如来了全新系列）不淘汰，池子允许超过 12 个策略。
 被替换的旧权重移入 `pool/_retired/`，manifest 备份在本次运行目录；**重启游戏服务后生效**。
-- 直接回车 / `n`（第一问）：不纳池，检查点和报告保留在本次运行目录。（命令行非交互可用 `--rename tactician-v33` 或 `--new-id tactician-v33-u1200`。）
+- 直接回车 / `n`（第一问）：不纳池，检查点和报告保留在本次运行目录。（命令行非交互可用 `--rename tactician-v33` 或 `--new-id tactician-v33-u1463`。）
 
 ### 第 6 步：下一步菜单（不退出脚本）
 
@@ -200,7 +202,7 @@ python sim/quick_train.py
   动作预期辅助损失系数（...）: 1.5
 开始训练？[Y/n]: y
 是否将新检查点纳入当前人机对战随机池（替换同英雄（圣骑士）专精：...）？[y/N]: y
-新模型名（直接回车沿用，新 id = tactician-v31-u1200；可改基础名如输入 tactician-v33 → tactician-v33-u1200）: tactician-v33
+新模型名（直接回车沿用，新 id = tactician-v33-u1463；可改基础名如输入 tactician-v34 → tactician-v34-u1463）: tactician-v34
 请选择 [1-4，直接回车=1]: 4
 ```
 
@@ -332,14 +334,14 @@ python sim/quick_train.py --pray-target 0.05 ...
 
 ## 8. 小提示：挑什么陪练容易练出祈福 / 恢复？
 
-脚本不内置陪练预设，陪练由你自己按需求挑。如果想给模型一点「必须靠祈福/恢复应对」的压力，可以试试把**战士、圣骑士专精**（如 `specialist-warrior-v8-u3680`、`specialist-paladin-v8-u1620`，编号以列表为准）选进陪练：这两类英雄格挡收益高，硬拼普攻不划算，模型更容易在训练里发现祈福攒钱、恢复续航的价值。训练时这两个专精会自动以战士 / 圣骑士英雄出场（`--anchor-heroes`），评估口径一致。
+脚本不内置陪练预设，陪练由你自己按需求挑。如果想给模型一点「必须靠祈福/恢复应对」的压力，可以试试把**战士、圣骑士专精**（如 `specialist-warrior-v8-u3680`、`specialist-paladin-v8-u1634`，编号以列表为准）选进陪练：这两类英雄格挡收益高，硬拼普攻不划算，模型更容易在训练里发现祈福攒钱、恢复续航的价值。训练时这两个专精会自动以战士 / 圣骑士英雄出场（`--anchor-heroes`），评估口径一致。
 
 ```powershell
 # 示例：陪练只选战士、圣骑士两个专精（按列表编号填，或填模型 id）
-python sim/quick_train.py --protagonist 2 --sparring specialist-warrior-v8-u3680,specialist-paladin-v8-u1620 --games 2000 --no-promote --yes
+python sim/quick_train.py --protagonist 2 --sparring specialist-warrior-v8-u3680,specialist-paladin-v8-u1634 --games 2000 --no-promote --yes
 
 # 若祈福/恢复仍偏低，再叠加动作奖励：
-python sim/quick_train.py --protagonist 2 --sparring specialist-warrior-v8-u3680,specialist-paladin-v8-u1620 --games 2000 --no-promote --yes --action-bonus "heal,0.04;pray,0.04"
+python sim/quick_train.py --protagonist 2 --sparring specialist-warrior-v8-u3680,specialist-paladin-v8-u1634 --games 2000 --no-promote --yes --action-bonus "heal,0.04;pray,0.04"
 ```
 
 训练报告里重点看：对阵这两个陪练的胜率、各出招概率里 `pray`/`heal` 的占比、以及新旧自我对决是否变强。之后再拿 `--sparring all` 训练或评估，确认模型对全池对手也泛化。
@@ -392,11 +394,11 @@ python sim/quick_train.py --protagonist 2 --sparring all --games 2000 --promote 
 不会。训练只写 `sim/runs/`；只有你在纳池询问时输入 `y`，才会更新 `sim/weights/pool/` 和 `manifest.json`（且需要重启游戏服务才生效）。
 
 **Q：2000 局要多久？需要 GPU 吗？**
-默认 CPU 约 30～45 秒训练 + 约 15～30 秒评估（评估项数 = 陪练数 + 2，每项 200 局）。本机 CUDA 可用，但小网络下 CPU 实测更快（约 1.0 秒/更新 vs 4.7 秒/更新），所以默认 `--device cpu`。
+默认 CPU 约 30～45 秒训练 + 约 15～30 秒评估（评估项数 = 陪练数 + 3：狂战士规则基线 + 镜像对决 + 新旧自我对决，每项 200 局）。本机 CUDA 可用，但小网络下 CPU 实测更快（约 1.0 秒/更新 vs 4.7 秒/更新），所以默认 `--device cpu`。
 
 **Q：训练完不纳池，之后怎么接着练？**
 - 交互模式：在下一步菜单选 `1`（默认直接回车）就会用刚产出的新检查点接着练；
-- 重启脚本后：`--protagonist latest`，或交互输入 `latest` / `latest2` / 路径，或直接给 `sim/runs/quick-.../ckpt_XXXX.pt`。续训会自动沿用原模型的 base id（例如 `tactician-v31-u1174` 续训后新模型仍叫 `tactician-v31-u*`）。
+- 重启脚本后：`--protagonist latest`，或交互输入 `latest` / `latest2` / 路径，或直接给 `sim/runs/quick-.../ckpt_XXXX.pt`。续训会自动沿用原模型的 base id（例如 `tactician-v33-u1462` 续训后新模型仍叫 `tactician-v33-u*`）。
 
 **Q：某个动作（如祈福）概率还是很低怎么办？**
 先看报告里的出招概率和 `metrics.jsonl` 的 `action_target_probs`，再选手段：`--action-bonus 3,0.05` 是给成功的祈福额外奖励，适合让模型“学会在合适时机祈福”；`--action-target "3,5%"` 是把祈福在可用回合里的平均出现概率拉向 5%（配合 `--action-target-coef` 调力度），效果更直接但会全局抬升倾向。也可以换更适合该动作的陪练（见第 8 节），再叠加动作奖励强化。每次训练后看报告里的出招概率与新旧自我胜率，避免为了单一动作把胜率拖垮。
@@ -405,7 +407,7 @@ python sim/quick_train.py --protagonist 2 --sparring all --games 2000 --promote 
 那是模型在所有评估对局出招决策里的实际占比，不是「成功率」。想让它升高需要训练引导（见第 6～8 节），训练后以报告里的出招概率为准。
 
 **Q：纳池时改名会影响主角模型或续训吗？**
-不会。改名只改新模型写入随机池的 id / label（如 `tactician-v33-u1200`），训练时用的检查点、报告和 lineage 不变；之后以它继续训练会自动沿用改名后的基础名（`tactician-v33`）。
+不会。改名只改新模型写入随机池的 id / label（如 `tactician-v34-u1463`），训练时用的检查点、报告和 lineage 不变；之后以它继续训练会自动沿用改名后的基础名（`tactician-v34`）。
 
 **Q：训练中途失败/窗口关了怎么办？**
 已完成的检查点在各次更新保存的 `ckpt_<update>.pt` 以及 `latest.pt`（在 `sim/runs/quick-.../` 里）。重新启动脚本用 `latest` 或指定路径即可续训。`quick-train.cmd` 只在异常退出（errorlevel ≥ 1）时暂停窗口，正常退出不会卡住。
