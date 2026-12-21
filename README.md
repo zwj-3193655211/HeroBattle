@@ -182,7 +182,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\stop-background.ps1 -Ports
 ## 功能特性
 
 - **联机 / 人机 / 决斗**：建房、4 位房间号加入、离开、断线自动重连（刷新页面恢复现场）；人机决斗公开对手英雄与技能但隐藏当前数值；「再来一局」重赛重新随机内部对手。
-- **统一人机入口**：服务端纯 JS 推理，无需 Python 进程；每局从 `sim/weights/pool/manifest.json` 登记的当前随机池（通用模型 + 英雄专精 + 内置 `berserker-rule`，当前共 12 个内部策略）中均匀抽取。对局进行中页面与接口不暴露模型编号，结束后历史记录保存本局真实模型信息，复盘页与战报直接显示模型型号（如 `specialist-berserker-v8-u1840`）。
+- **统一人机入口**：服务端纯 JS 推理，无需 Python 进程；每局从 `sim/weights/pool/manifest.json` 登记的当前随机池（4 个通用模型 + 7 个英雄专精 + 内置 `berserker-rule`，当前共 12 个内部策略）中均匀抽取。对局进行中页面与接口不暴露模型编号，结束后历史记录保存本局真实模型信息，复盘页与战报直接显示模型型号（如 `specialist-berserker-v8-u1840`）。
 - **2D 像素战斗舞台**（Canvas 2D，零依赖）：7 位英雄为 128×96 像素分层立绘，读招揭示双方行动 → 按结算顺序演出；含普通攻击 / 暴击、格挡光盾与反击、击穿、游侠穿隙、6 个技能专属特效（火球术、雷霆击、毁灭斩、冰爆、旋风斩、沐浴神光）、飘字伤害、受击震屏、实时血条、终局「胜 / 败 / 平 / 焚」印章、WebAudio 合成音效（可静音，可跳过演出）。
 - **结算、战绩与复盘**：每局自动存档到 `data/history.json`；战绩列表 / 排行榜（按获胜回合数） / 逐回合复盘 / 一键复制战报文本。复盘面板随视口扩展高度，AI 信息卡与标题显示本局模型型号。
 - **战报身份与购买记录**：战报双方统一写作「玩家名（英雄）」，同名英雄也能区分（例如「甲（狂战士） 击败了 乙（狂战士）」）；穿隙触发写明当前穿透率、叠层与攻击力变化；己方与 AI 的每笔购买都会进入战报并随历史存档，旧复盘可从真人素材按回合回填。
@@ -247,7 +247,7 @@ main.py 等          旧版 Python 终端游戏（保留，可单机运行 pytho
 - **结构化战报**：规则引擎每回合除文本 `lines` 外还产出 `events`（攻击 / 暴击 / 完全格挡 / 格挡反击 / 击穿 / 穿隙、技能、祈福、恢复、打断）与双方 `actions`，随状态一起推送；前端 `stage.js` 据此逐条演出，文本战报与旧接口保持兼容。
 - **无界面训练环境** `sim/hb-env.mjs`：直接 import `game.mjs`，`env.reset({ heroes, skills, seed })` 后每回合 `env.step([seat0动作, seat1动作])` 同时结算；动作可带 `{ action, buy/buys }` 在回合前买装备（不限购）。观测为每座位 **96 维**特征（原 41 维 + 双方行动 / 购买 / 技能历史 54 维 + 购买序列槽位 1 维）+ 5 动作掩码 + 9 件装备购买掩码；`node sim/hb-env.mjs --worker` 后可用 JSON 行与 Python 训练进程通信（支持 `meta` / `reset` / `step` / `vec_reset` / `vec_step`）。
 - **人机推理与模型池**：训练端导出的权重放在 `sim/weights/pool/` 并由 `manifest.json` 登记。
-  - **池成员以 `manifest.json` 为准**：`models` 是通用模型（当前 4 个：`moe-v14-u260`（MoE 全英雄：共享 256×256 主干 + 每英雄 32 宽专家头，按观测里 `self_trait_<id>` one-hot 硬路由，一个文件覆盖 7 个英雄）、`tactician-v31-u1170`、`research-v3-u360`、`tactician-v32-u1273`）；`specialists` 是英雄专精（带 `specialist_hero` 字段，固定绑定英雄、技能随机，每位英雄 1 个专精槽，当前 7 份，圣骑士为 `specialist-paladin-v8-u1634`）；外加不依赖权重文件的规则模型 `berserker-rule`。一键训练纳池按**同系列迭代**替换：专精只替换同英雄旧专精，通用模型只替换同系列（去掉 `-u<update>` 的基础名，如 `tactician-v32`）里强度最低的一个；同系列还没有旧模型时不淘汰（随机池可超过 12 个策略），任何系列都不会被清空（旧权重移到 `pool/_retired/`）。
+  - **池成员以 `manifest.json` 为准**：`models` 是通用模型（共 4 个槽位 = 3 个系列各 1 个保底 + 1 个浮动/末位淘汰位，当前 4 个：`moe-v14-u260`（MoE 全英雄：共享 256×256 主干 + 每英雄 32 宽专家头，按观测里 `self_trait_<id>` one-hot 硬路由，一个文件覆盖 7 个英雄）、`research-v3-u360`、`tactician-v31-u1170`、`tactician-v33-u1315`）；`specialists` 是英雄专精（带 `specialist_hero` 字段，固定绑定英雄、技能随机，每位英雄 1 个专精槽，当前 7 份，圣骑士为 `specialist-paladin-v8-u1634`）；外加不依赖权重文件的规则模型 `berserker-rule`。一键训练纳池：专精只替换同英雄旧专精（每位英雄 1 槽）；通用入池后不超过 4 个时不淘汰，超过 4 个时只在「非系列唯一」（该系列还有别的模型）的旧通用模型里按强度分末位淘汰，每个系列（`moe` / `tactician` / `research`）始终至少留 1 个；若各系列都只剩 1 个（例如来了全新系列）则不淘汰，池子允许超过 12 个策略（旧权重移到 `pool/_retired/`）。
   - 以上 12 个策略构成统一入口与后台互搏的随机池；抽到专精时 AI 固定使用其绑定英雄。对局进行中身份保密，结束后在战绩 / 复盘显示真实型号。旧 39 / 41 维单购买权重按特征名投影继续可用，旧 `sim/weights/{easy,normal,hard,research,counter,tactician}.json` 仅作兼容保留。
   - **购买策略**：输出 5 个行动，并按购买序列最多生成 4 个购买 token（0=停止，1..9=装备；每槽位按剩余金币收紧掩码，带槽位特征重新前向），完整购买列表记入 `buyIndices` / `items`；规则模型首回合可连续购买巨斧与铁甲。
   - **真人素材**：每次统一人机对局结束向 `data/human-decisions.jsonl` 追加一行 `herobattle-human-v1`，包含 96 维观测、合法掩码、人类购买与行动、AI 选择与概率、规则版本、回合局面和终局结果；`sim/human_data.py` 会把规则特征校正 / 升级后以低权重辅助损失（行为克隆）加入训练。
@@ -276,7 +276,7 @@ main.py 等          旧版 Python 终端游戏（保留，可单机运行 pytho
 
 ```powershell
 node --test                                              # 100 项（规则 / 联机 / 人机 / 前端 / 训练环境 / JS 推理 / cpolar 路径解析）
-& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q        # 95 项（训练环境对拍 / 观测升级 / 多购买 / 数据读取 / 一键训练 / 动作强化与预期）
+& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q        # 96 项（训练环境对拍 / 观测升级 / 多购买 / 数据读取 / 一键训练 / 动作强化与预期）
 ```
 
 ## AI 训练与导出（离线）
@@ -307,7 +307,7 @@ python sim/quick_train.py
 - `report.md` / `report.json`：对阵各陪练胜率（Wilson 95% CI）、镜像对决（新模型 vs 新模型）与新旧自我对决（新模型 vs 训练前自己）胜率、各出招概率与购买装备倾向（每件装备的购买件数 `件/总局数`、约每几局买 1 件 / 每局约几件，按购买次数从高到低排序），以及本次使用的动作强化设置；
 - `eval/*.json`：每项评估的原始报告。
 
-最后脚本会询问是否把新检查点纳入当前人机对战随机池：选择纳入后可以**给新模型改名**（默认沿用原基础名如 `tactician-v31-u1200`；可输入 `tactician-v33` 生成 `tactician-v33-u1200`，方便多轮训练换世代命名），随后自动导出权重到 `sim/weights/pool/`、更新 `manifest.json`，并按**同系列迭代**替换旧模型：专精只替换同英雄的旧专精（每位英雄 1 个专精槽，不会挤掉其他英雄或通用模型），通用模型只替换同系列（同基础名，如 `tactician-v32`）里强度最低的一个；同系列还没有旧模型时不淘汰（随机池 +1，可超过 12 个策略，任何系列都不会被清空）；被替换的旧权重 JSON 移入 `pool/_retired/`，manifest 备份保存在本次运行目录；**重启游戏服务后新随机池生效**。非交互可用 `--rename tactician-v33` 或 `--new-id <完整id>`。
+最后脚本会询问是否把新检查点纳入当前人机对战随机池：选择纳入后可以**给新模型改名**（默认沿用原基础名如 `tactician-v31-u1200`；可输入 `tactician-v33` 生成 `tactician-v33-u1200`，方便多轮训练换世代命名），随后自动导出权重到 `sim/weights/pool/`、更新 `manifest.json`：专精只替换同英雄的旧专精（每位英雄 1 个专精槽，不会挤掉其他英雄或通用模型）；通用模型共 4 个槽位（3 个系列各 1 个保底 + 1 个浮动位），入池后不超过 4 个时不淘汰，满 4 槽再入池时只在「非系列唯一」的旧通用模型里按强度分末位淘汰，任何系列都不会被清空；各系列都只有 1 个时允许池子超过上限；被替换的旧权重 JSON 移入 `pool/_retired/`，manifest 备份保存在本次运行目录；**重启游戏服务后新随机池生效**。非交互可用 `--rename tactician-v33` 或 `--new-id <完整id>`。
 
 **训练完不退出，直接在当前界面继续**：纳池询问结束后进入下一步菜单（双击 `quick-train.cmd` 默认就是这种循环模式；只有异常退出才会暂停窗口）：
 
@@ -335,7 +335,7 @@ python sim/quick_train.py
 非交互用法示例：
 
 ```powershell
-python sim/quick_train.py --protagonist tactician-v31-u1170 --sparring all --games 2000 --eval-games 200 --no-promote --yes
+python sim/quick_train.py --protagonist tactician-v33-u1315 --sparring all --games 2000 --eval-games 200 --no-promote --yes
 # 动作奖励强化 + 动作预期训练（写法为「动作,数值」，多个动作用分号隔开，预期值可写小数或百分数）：
 python sim/quick_train.py --protagonist latest --sparring all --games 2000 --no-promote --yes --action-bonus "heal,0.04;pray,0.03" --action-target "3,5%;4,3%"
 # 战士 + 圣骑士专精陪练：
@@ -358,11 +358,11 @@ python sim/quick_train.py --protagonist sim/runs/quick-tactician-v32-20261221-12
 
 随机池由 `sim/weights/pool/manifest.json` 定义，组成随一键训练纳池动态变化：
 
-- **通用模型**（`manifest.models`，当前 4 个）：`moe-v14-u260`、`tactician-v31-u1170`、`research-v3-u360`、`tactician-v32-u1273`
+- **通用模型**（`manifest.models`，4 个槽位 = 3 个系列保底 + 1 个浮动位，当前 4 个）：`moe-v14-u260`、`research-v3-u360`、`tactician-v31-u1170`、`tactician-v33-u1315`
 - **英雄专精**（`manifest.specialists`，每位英雄 1 个专精槽，当前 7 份）：`specialist-paladin-v8-u1634`、`specialist-ranger-v8-u1760`、`specialist-mage-v8-u2500`、`specialist-berserker-v8-u1840`、`specialist-priest-v8-u2560`、`specialist-assassin-v8-u2380`、`specialist-warrior-v8-u3680`
 - **内置规则**：`berserker-rule`
 
-当前共 **12 个隐藏内部对手**（不代表玩家可选档位；精确名单以 `manifest.json` 为准）。这 11 份权重在 **96 维观测 + 序列多购买** 环境下重训并换池（v8 专精各 +300 更新；通用模型从旧 41 维权重按名迁移续训），后续通过一键训练纳池按**同系列迭代**替换成员（如圣骑士专精最新为 `specialist-paladin-v8-u1634`，被替换的旧权重在 `pool/_retired/`）。「泰坦之心 +3000→+2400 生命」与 2026-12-21「铁壁 / 守护庇佑」两次规则调整后按决定**未重训池内权重**（观测维度与字段未变，仍可加载；如需按新规则精确对位可用 `sim/quick_train.py` 续训）。详细记录见 `HANDOFF_AI_TRAINING_LATEST.md`，完整方法论复盘见 `RETRO_RL_PRACTICE.md`。
+当前共 **12 个隐藏内部对手**（不代表玩家可选档位；精确名单以 `manifest.json` 为准）。池内权重均来自 **96 维观测 + 序列多购买** 环境（v8 专精各 +300 更新；通用模型从旧 41 维权重按名迁移续训），后续通过一键训练纳池迭代成员（专精每位英雄 1 份、通用 4 槽保底 3 系列 + 1 浮动位，满 4 槽后按强度末位淘汰非唯一副本，如 `tactician-v33-u1315`、`specialist-paladin-v8-u1634`；被替换的旧权重在 `pool/_retired/`）。「泰坦之心 +3000→+2400 生命」与 2026-12-21「铁壁 / 守护庇佑」两次规则调整后按决定**未重训池内权重**（观测维度与字段未变，仍可加载；如需按新规则精确对位可用 `sim/quick_train.py` 续训）。详细记录见 `HANDOFF_AI_TRAINING_LATEST.md`，完整方法论复盘见 `RETRO_RL_PRACTICE.md`。
 
 以下用 `python` 指代本机 Python 环境（`D:\mycuda\envs\mycuda\python.exe`）：
 

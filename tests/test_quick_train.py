@@ -256,12 +256,10 @@ def test_pick_retire_entries_is_scoped_to_same_series(tmp_path):
     ]
     assert plans[0][1] == pytest.approx(0.67)
     assert plans[1][1] is None
-    # 同系列通用模型（同基础名）才替换，且只替换同系列内最弱的一个
-    plans = qt.pick_retire_entries({"id": "tactician-v31-u1200"}, entries, tmp_path / "empty")
-    assert [entry["id"] for entry, _ in plans] == ["tactician-v31-u1170"]
-    # 新系列的通用模型（如 tactician-v33 / moe-v15）不淘汰任何老模型，随机池 +1
-    assert qt.pick_retire_entries({"id": "tactician-v33-u1300"}, entries, tmp_path) == []
-    assert qt.pick_retire_entries({"id": "moe-v15-u100"}, entries, tmp_path) == []
+    # 通用模型按 family 判断系列：即使 base 名不同（tactician-v31 / v33）也属同系列
+    assert qt.general_series_key({"id": "tactician-v31-u1170", "family": "tactician"}) == "tactician"
+    assert qt.general_series_key({"id": "tactician-v33-u1300"}) == "tactician"
+    assert qt.general_series_key({"id": "moe-v14-u260", "family": "moe"}) == "moe"
     # 该英雄还没有专精时不淘汰任何模型（随机池 +1）
     assert (
         qt.pick_retire_entries(
@@ -271,36 +269,48 @@ def test_pick_retire_entries_is_scoped_to_same_series(tmp_path):
         )
         == []
     )
-    assert (
-        qt.pick_retire_entries(
-            {"id": "tactician-v33-u1300"}, entries, tmp_path
-        )
-        == []
-    )
     assert qt.build_retire_hint({"specialist_hero": "法师"}, entries, tmp_path).startswith(
-        "池内没有同系列旧模型"
-    )
-    assert qt.build_retire_hint({"id": "tactician-v33-u1300"}, entries, tmp_path).startswith(
         "池内没有同系列旧模型"
     )
     assert "同英雄（圣骑士）专精" in qt.build_retire_hint(
         {"id": "specialist-paladin-v8-u1635", "specialist_hero": "圣骑士"}, entries, tmp_path
     )
-    assert "替换同系列（tactician-v31）通用模型" in qt.build_retire_hint(
-        {"id": "tactician-v31-u1200"}, entries, tmp_path / "empty"
-    )
     assert qt.build_retire_hint({}, entries, tmp_path, requested="x-u1") == "替换 x-u1"
-    # 同系列有多个通用模型时只淘汰最弱 1 个
-    multi_general = [
-        {"id": "tactician-v32-u1230", "combined": 0.40},
-        {"id": "tactician-v32-u1273", "combined": 0.55},
-        {"id": "research-v3-u360", "combined": 0.50},
+    # 通用池只有 2 个通用（moe + tactician）时还有空位：新通用入池不淘汰
+    assert qt.pick_retire_entries({"id": "tactician-v33-u1300"}, entries, tmp_path / "empty") == []
+    hint = qt.build_retire_hint({"id": "tactician-v33-u1300"}, entries, tmp_path / "empty")
+    assert "通用池还有空位（2/4）" in hint
+
+
+def test_general_slots_keep_each_series_and_eliminate_weakest_extra(tmp_path):
+    # 4 个通用槽：moe / research / tactician-v31 + 第 4 个浮动位 tactician-v33
+    base = [
+        {"id": "moe-v14-u260", "family": "moe", "combined": 0.61},
+        {"id": "research-v3-u360", "family": "research", "combined": 0.59},
+        {"id": "tactician-v31-u1170", "family": "tactician", "combined": 0.626},
+        {"id": "tactician-v33-u1315", "family": "tactician"},
     ]
-    plans = qt.pick_retire_entries({"id": "tactician-v32-u1300"}, multi_general, tmp_path / "empty")
-    assert [entry["id"] for entry, _ in plans] == ["tactician-v32-u1230"]
-    assert [entry["id"] for entry, _ in qt.pick_retire_entries(
-        {"id": "research-v4-u100"}, multi_general, tmp_path / "empty"
-    )] == []
+    # 满 4 槽后新 tactician 入池 → 5 个超限：只在「非系列唯一」里末位淘汰（有评分最低的 v31）
+    plans = qt.pick_retire_entries({"id": "tactician-v34-u1400"}, base, tmp_path / "empty")
+    assert [entry["id"] for entry, _ in plans] == ["tactician-v31-u1170"]
+    assert plans[0][1] == pytest.approx(0.626)
+    # 新 moe 入池：候选是 moe-v14（同系列还有新 moe）、tactician 两兄弟；末位淘汰最弱的 moe-v14
+    plans = qt.pick_retire_entries({"id": "moe-v15-u100"}, base, tmp_path / "empty")
+    assert [entry["id"] for entry, _ in plans] == ["moe-v14-u260"]
+    # 全新系列入池：从有多余副本的 tactician 系列里淘汰最弱的 v31，新系列保留（不碰唯一副本的 moe/research）
+    plans = qt.pick_retire_entries({"id": "guardian-v1-u50"}, base, tmp_path / "empty")
+    assert [entry["id"] for entry, _ in plans] == ["tactician-v31-u1170"]
+    hint = qt.build_retire_hint({"id": "tactician-v34-u1400"}, base, tmp_path / "empty")
+    assert "通用池满 4 槽，末位淘汰：tactician-v31-u1170" in hint
+    # 每个系列都只有 1 个时，新系列入池不淘汰任何系列（池子允许超过 4 槽）
+    solo = [
+        {"id": "moe-v1-u10", "family": "moe"},
+        {"id": "research-v1-u10", "family": "research"},
+        {"id": "tactician-v1-u10", "family": "tactician"},
+        {"id": "guardian-v1-u10", "family": "guardian"},
+    ]
+    assert qt.pick_retire_entries({"id": "support-v1-u10"}, solo, tmp_path / "empty") == []
+    assert "本次不淘汰" in qt.build_retire_hint({"id": "support-v1-u10"}, solo, tmp_path / "empty")
 
 
 def test_promote_rejects_cross_series_retire(tmp_path):

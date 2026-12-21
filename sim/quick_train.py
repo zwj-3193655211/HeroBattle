@@ -8,7 +8,7 @@
   4. 训练指定局数（默认 2000 局，对手只在所选陪练中均匀抽取）；
   5. 产出新检查点、训练报告（对阵各陪练胜率 / 镜像与新旧自我博弈胜率 /
      出招概率 / 平均每局购买各装备件数）；
-  6. 询问是否将新检查点纳入当前人机对战随机池：专精只替换同英雄专精（每位英雄 1 个专精槽），通用模型只替换同系列（去掉 -u<update> 的基础名）通用模型里最弱的一个；同系列没有旧模型时不淘汰（随机池可超过 12 个策略），任何系列都不会被清空；
+  6. 询问是否将新检查点纳入当前人机对战随机池：专精只替换同英雄专精（每位英雄 1 个专精槽）；通用模型共 4 个槽位（3 个系列各 1 个保底 + 1 个浮动位），满 4 槽后再入池时在「非系列唯一」的旧通用模型里按强度末位淘汰，某系列只剩 1 个时受保护不淘汰，各系列都只有 1 个时池子可超过上限；
   7. 交互模式下不退出脚本：可继续以新检查点再训一轮 / 重新选择 / 查看报告 / 退出。
 
 用法：
@@ -714,15 +714,23 @@ def select_last_place(
     return entries[-1], None
 
 
+GENERAL_SLOT_LIMIT = 4  # 通用模型槽位：3 个系列各 1 个保底 + 1 个浮动/末位淘汰位
+
+
 def general_series_key(entry: dict[str, Any]) -> str:
-    """通用模型的「系列」= 去掉 -u<update> 的基础名，如 tactician-v32-u1273 → tactician-v32。"""
-    return strip_update_suffix(str(entry.get("id") or ""))
+    """通用模型的「系列」= family（如 moe / tactician / research）；缺省时取 id 的家族前缀。"""
+    family = str(entry.get("family") or "").strip().lower()
+    if family and family not in ("specialist", "quick"):
+        return family
+    base = strip_update_suffix(str(entry.get("id") or ""))
+    match = re.match(r"^([A-Za-z]+)", base)
+    return (match.group(1).lower() if match else base.lower())
 
 
 def same_series_entries(
     new_entry: dict[str, Any], entries: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """纳池替换的作用域：专精只在本英雄专精内迭代，通用模型只在同系列通用模型内迭代。"""
+    """纳池替换的作用域：专精只在本英雄专精内迭代，通用模型只在同系列（同 family）通用模型内迭代。"""
     if new_entry.get("specialist_hero"):
         hero = str(new_entry["specialist_hero"])
         slug = str(new_entry.get("hero_slug") or HERO_SLUGS.get(hero, ""))
@@ -750,19 +758,39 @@ def pick_retire_entries(
     entries: list[dict[str, Any]],
     repo_dir: Path = REPO_DIR,
 ) -> list[tuple[dict[str, Any], float | None]]:
-    """本次纳池要移出随机池的同系列旧模型。
+    """本次纳池要移出随机池的旧模型。
 
-    - 专精：同英雄的全部旧专精（每位英雄只保留 1 个专精槽，新模型直接迭代它）；
-    - 通用：同系列（去掉 -u<update> 的基础名）里强度分最低的 1 个；
-    - 同系列没有旧模型时返回空列表（本次不淘汰，随机池 +1）。
-    因为只替换同系列，任何系列都不会被清空，每个系列始终至少留有 1 个模型可继续训练。
+    - 专精：只替换同英雄的旧专精（每位英雄 1 个专精槽，同英雄多余副本一并替换）；
+    - 通用：共 ``GENERAL_SLOT_LIMIT``（4）个槽位 = 3 个系列各 1 个保底 + 1 个浮动位。
+      入池后通用模型不超过 4 个时不淘汰；超过 4 个时只在「非系列唯一」（同系列还有别的模型）
+      的旧通用模型里按 ``pool_strength`` 末位淘汰，每个系列始终至少留 1 个；
+      若各系列都只剩 1 个（例如又来一个全新系列），则不淘汰，池子允许超过 4 个。
+    - 同系列没有旧模型时不淘汰（返回空列表，随机池 +1）。
     """
-    scope = same_series_entries(new_entry, entries)
-    if not scope:
-        return []
     if new_entry.get("specialist_hero"):
+        scope = same_series_entries(new_entry, entries)
         return [(item, pool_strength(item, repo_dir)) for item in scope]
-    return [select_last_place(scope, repo_dir)]
+    general = [item for item in entries if not item.get("specialist_hero")]
+    counts: dict[str, int] = {}
+    for item in general:
+        family = general_series_key(item)
+        counts[family] = counts.get(family, 0) + 1
+    new_family = general_series_key(new_entry)
+    counts[new_family] = counts.get(new_family, 0) + 1
+    excess = len(general) + 1 - GENERAL_SLOT_LIMIT
+    if excess <= 0:
+        return []
+    candidates = [
+        (item, pool_strength(item, repo_dir))
+        for item in general
+        if counts.get(general_series_key(item), 0) >= 2
+    ]
+    if not candidates:
+        return []
+    candidates.sort(
+        key=lambda pair: (pair[1] is None, pair[1] if pair[1] is not None else 0.0)
+    )
+    return candidates[:excess]
 
 
 def build_retire_hint(
@@ -775,20 +803,28 @@ def build_retire_hint(
     if requested:
         return f"替换 {requested}"
     hero = profile.get("specialist_hero")
-    probe: dict[str, Any] = {"id": str(profile.get("id") or "")}
+    probe: dict[str, Any] = {
+        "id": str(profile.get("id") or ""),
+        "family": str(profile.get("family") or ""),
+    }
     if hero:
         probe["specialist_hero"] = hero
         probe["hero_slug"] = HERO_SLUGS.get(str(hero), "")
     plans = pick_retire_entries(probe, entries, repo_dir)
-    if not plans:
-        return "池内没有同系列旧模型，本次不淘汰，随机池 +1"
     parts = [
         str(entry["id"]) + (f"（强度分 {score:.4f}）" if score is not None else "")
         for entry, score in plans
     ]
+    if not plans:
+        if hero:
+            return "池内没有同系列旧模型，本次不淘汰，随机池 +1"
+        general_count = sum(1 for item in entries if not item.get("specialist_hero"))
+        if general_count + 1 <= GENERAL_SLOT_LIMIT:
+            return f"通用池还有空位（{general_count}/{GENERAL_SLOT_LIMIT}），本次不淘汰，随机池 +1"
+        return "各系列均只有 1 个受保护模型，本次不淘汰（随机池允许超过上限）"
     if hero:
         return f"替换同英雄（{hero}）专精：{'、'.join(parts)}"
-    return f"替换同系列（{general_series_key(probe)}）通用模型：{'、'.join(parts)}"
+    return f"通用池满 {GENERAL_SLOT_LIMIT} 槽，末位淘汰：{'、'.join(parts)}"
 
 
 def sanitize_model_base(raw: str) -> str:
@@ -995,20 +1031,36 @@ def promote_to_pool(
         retire_candidates = [item for item in entries if item["id"] == requested_retire_id]
         if not retire_candidates:
             raise ValueError(f"指定替换模型不在随机池中：{requested_retire_id}")
-        scope_ids = {
-            item["id"] for item in same_series_entries(new_entry, entries)
-        }
-        if requested_retire_id not in scope_ids:
-            scope_label = (
-                f"同英雄（{new_entry.get('specialist_hero')}）专精"
-                if new_entry.get("specialist_hero")
-                else f"同系列（{general_series_key(new_entry)}）通用模型"
+        if new_entry.get("specialist_hero"):
+            scope_ids = {
+                item["id"] for item in same_series_entries(new_entry, entries)
+            }
+            if requested_retire_id not in scope_ids:
+                raise ValueError(
+                    f"指定替换模型 {requested_retire_id} 不属于同系列（同英雄（{new_entry.get('specialist_hero')}）专精）："
+                    "纳池只能在同系列内迭代（专精只替换同英雄专精，通用只替换通用模型）"
+                )
+        else:
+            if retire_candidates[0].get("specialist_hero"):
+                raise ValueError(
+                    f"指定替换模型 {requested_retire_id} 不属于同系列（通用模型）："
+                    "纳池只能在同系列内迭代（专精只替换同英雄专精，通用只替换通用模型）"
+                )
+            target_family = general_series_key(retire_candidates[0])
+            family_total = sum(
+                1
+                for item in entries
+                if not item.get("specialist_hero")
+                and general_series_key(item) == target_family
             )
-            raise ValueError(
-                f"指定替换模型 {requested_retire_id} 不属于同系列（{scope_label}）："
-                "纳池只能在同系列内迭代（专精只替换同英雄专精，通用只替换同系列通用模型）"
-            )
-        retire_plans: list[tuple[dict[str, Any], float | None]] = [
+            if general_series_key(new_entry) == target_family:
+                family_total += 1
+            if family_total < 2:
+                raise ValueError(
+                    f"指定替换模型 {requested_retire_id} 是 {target_family} 系列唯一模型，"
+                    "每系列至少保留 1 个，不能淘汰"
+                )
+        retire_plans = [
             (retire_candidates[0], pool_strength(retire_candidates[0], repo_dir))
         ]
     else:
@@ -1064,7 +1116,7 @@ def promote_to_pool(
     if new_entry.get("specialist_hero"):
         retire_kind = "同英雄专精迭代"
     elif retire_plans:
-        retire_kind = "同系列通用模型末位淘汰"
+        retire_kind = "通用模型末位淘汰"
     else:
         retire_kind = "随机池新增"
     retirement_reasons = [
