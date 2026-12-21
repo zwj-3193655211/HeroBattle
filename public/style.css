@@ -1,4 +1,4 @@
-/* 英雄对战 · 像素山谷 */
+/* 英雄对决 · 像素山谷 */
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 :root {
   color-scheme: dark;
@@ -204,7 +204,7 @@ canvas,img,.ico { image-rendering: pixelated; }
   padding: 12px 0 clamp(36px,10vh,110px);
 }
 .brand { text-align: center; align-self: end; z-index: 1; }
-.brand img { display: block; width: 109%; height: auto; margin-left: -4.5%; filter: drop-shadow(0 6px 0 #0f0b2f70); }
+.brand img { display: block; width: 109%; height: auto; margin-left: -4.5%; image-rendering: auto; filter: drop-shadow(0 6px 0 #0f0b2f70); }
 .ornament {
   display: flex;
   align-items: center;

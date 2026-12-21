@@ -1,4 +1,4 @@
-// app.js - 英雄对战网页客户端（无依赖，原生 JS）
+// app.js - 英雄对决网页客户端（无依赖，原生 JS）
 // 与服务端通信：POST 提交操作，GET /api/state 恢复现场，SSE 接收实时状态。
 
 const $ = (sel) => document.querySelector(sel);
@@ -543,7 +543,7 @@ function buildReplayText(m) {
     )
     .join('\n');
   return [
-    `英雄对战复盘${isDuelMode(m) ? ' · 决斗模式' : ''} · ${m.time} · 共 ${m.rounds} 回合`,
+    `英雄对决复盘${isDuelMode(m) ? ' · 决斗模式' : ''} · ${m.time} · 共 ${m.rounds} 回合`,
     m.mode === 'ai' ? `AI 模型：${model || '未知'}` : '',
     `${line(a)}  VS  ${line(b)}`,
     m.result?.reason ? `结果：${m.result.reason}` : '',

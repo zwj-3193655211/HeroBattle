@@ -1,4 +1,4 @@
-// server.mjs - 英雄对战 · 本机房主服务（Node.js 内置模块，零依赖）
+// server.mjs - 英雄对决 · 本机房主服务（Node.js 内置模块，零依赖）
 // 作用：托管网页客户端 + 房间管理 + 服务端权威对局判定（HTTP 接口 + SSE 推送）
 // 启动：node server.mjs   （或 PORT=9000 node server.mjs）
 
@@ -62,6 +62,7 @@ const STATIC_FILES = {
   '/stage.js': path.join(PUBLIC_DIR, 'stage.js'),
   '/heroes.js': path.join(PUBLIC_DIR, 'heroes.js'),
   '/heroes.png': path.join(PUBLIC_DIR, 'heroes.png'),
+  '/title-duel.png': path.join(PUBLIC_DIR, 'title-duel.png'),
   '/title.png': path.join(PUBLIC_DIR, 'title.png'),
   '/bluff.png': path.join(PUBLIC_DIR, 'bluff.png'),
   '/valley.png': path.join(PUBLIC_DIR, 'valley.png'),
@@ -1487,7 +1488,7 @@ function parseArgs(argv) {
 function printBanner(port, extra = []) {
   const ips = lanAddresses();
   console.log('');
-  console.log('  ⚔️  英雄对战 · 本机房主已启动');
+  console.log('  ⚔️  英雄对决 · 本机房主已启动');
   console.log('  ──────────────────────────────────────');
   console.log(`  本机打开：      http://localhost:${port}`);
   if (ips.length) {

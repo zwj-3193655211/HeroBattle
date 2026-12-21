@@ -1,16 +1,38 @@
-# 英雄对战 HeroBattle
+# 英雄对决 HeroBattle
 
-> 零依赖、可局域网联机的回合制 1v1 英雄对战游戏：**7 位英雄 × 6 个技能 × 9 件装备**，浏览器即开即玩；内置由 PPO 训练出的 **12 个内部策略随机池**与后台模型互搏素材采集。
+> 零依赖、可局域网联机的回合制 1v1 英雄对决游戏：**7 位英雄 × 6 个技能 × 9 件装备**，浏览器即开即玩；内置由 PPO 训练出的 **12 个内部策略随机池**与后台模型互搏素材采集。
 
 网页联机版中，一台电脑当房主，手机 / 电脑 / 平板用浏览器打开同一网址即可对战——**不需要装客户端，也不需要线上服务器**。同一 Wi-Fi / 热点下局域网直连，跨网络可用 cpolar 内网穿透。也可以不联机：在大厅点「人机对战」，系统每局从内部对手池随机分配 AI，对局进行中隐藏模型身份，结束后历史与复盘显示真实模型型号。
 
+## 目录
+
+- [画面预览](#画面预览)
+- [快速开始](#快速开始)
+- [玩法速览](#玩法速览)
+- [功能特性](#功能特性)
+- [目录结构](#目录结构)
+- [技术要点](#技术要点)
+- [运行测试](#运行测试)
+- [AI 训练与导出（离线）](#ai-训练与导出离线)
+- [延伸阅读](#延伸阅读)
+
 ## 画面预览
 
-| 大厅 | 选取阵容 |
-|---|---|
-| ![大厅](docs/screenshots/lobby.png) | ![选取阵容](docs/screenshots/select.png) |
-| **像素战斗舞台** | **战绩复盘** |
-| ![战斗](docs/screenshots/battle.png) | ![复盘](docs/screenshots/replay.png) |
+### 大厅
+
+![大厅：创建房间、加入好友房间、人机对战与历史战绩入口](docs/screenshots/lobby.png)
+
+### 选择出战阵容
+
+![选择出战阵容：7 位英雄与 6 个技能自由搭配](docs/screenshots/select.png)
+
+### 像素战斗舞台
+
+![像素战斗舞台：法师 vs 狂战士，实时血条与行动面板](docs/screenshots/battle.png)
+
+### 对局复盘
+
+![对局复盘：逐回合战报与 AI 模型型号](docs/screenshots/replay.png)
 
 ## 快速开始
 
@@ -181,7 +203,7 @@ public/
   heroes.js         像素立绘分层绘制（8 帧图层分层 + 待机/攻击/格挡姿态）
   heroes.png        7 位英雄的 128×96×8 层像素精灵图
   stage.js          2D 像素战斗舞台（Canvas 2D 角色、技能特效、飘字、印章、合成音效）
-  bluff.png / valley.png / title.png / icons.png / crest.png   像素风背景与界面贴图
+  title-duel.png / title.png / bluff.png / valley.png / icons.png / crest.png   像素风标题、背景与界面贴图
   app.js            客户端逻辑（原生 JS，无依赖）
 docs/screenshots/   README 使用的游戏截图（大厅 / 选将 / 战斗 / 复盘）
 sim/

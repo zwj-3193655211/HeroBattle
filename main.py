@@ -36,7 +36,7 @@ def show_rank():
 
 def show_rules():
     """显示游戏规则"""
-    print("\n════ 英雄对战游戏规则 ════")
+    print("\n════ 英雄对决游戏规则 ════")
 
     print("\n【游戏目标】")
     print("• 击败对手，成为最后的胜利者！")
@@ -103,7 +103,7 @@ def main_menu():
     """主菜单功能，程序入口点"""
     global stop_wait
     while True:
-        print("\n════ 英雄对战游戏 ════")
+        print("\n════ 英雄对决游戏 ════")
         print("1. 单机游戏")
         print("2. 联机对战")
         print("3. 查看排行榜")

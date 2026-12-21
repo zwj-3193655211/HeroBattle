@@ -391,7 +391,11 @@ test('非法请求与错误输入', async (t) => {
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-type'), /text\/html/);
   const html = await page.text();
-  assert.match(html, /英雄对战/);
+  assert.match(html, /英雄对决/);
+  const title = await fetch(base + '/title-duel.png');
+  assert.equal(title.status, 200, '大厅标题图应可访问');
+  assert.match(title.headers.get('content-type'), /image\/png/);
+  assert.deepEqual([...new Uint8Array(await title.arrayBuffer()).slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   const js = await fetch(base + '/app.js');
   assert.equal(js.status, 200);
   const stageJs = await fetch(base + '/stage.js');
