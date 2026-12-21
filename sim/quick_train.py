@@ -1780,7 +1780,7 @@ def choose_action_shaping_interactive(current: dict[str, Any]) -> dict[str, Any]
                         print(f"  {exc}，请重新输入")
                         continue
                     value = _ask_float(
-                        "  该动作成功时的奖励值（小数，如 0.02 / 0.05；直接回车=0.05）: ", 0.05
+                        "  该动作成功时的奖励值（小数，如 0.02 / 0.05；负数=惩罚，如 -0.03；直接回车=0.05）: ", 0.05
                     )
                     if not math.isfinite(value):
                         print("  奖励必须是有限数值，请重新输入")
@@ -2064,7 +2064,7 @@ def build_markdown_report(report: dict[str, Any]) -> str:
             notes.append(
                 "动作奖励强化只在训练期作用、不改游戏规则："
                 + "；".join(
-                    f"{action}（{ACTION_SUCCESS_RULES.get(action, '成功')}）+{float(bonuses[action]):g}"
+                    f"{action}（{ACTION_SUCCESS_RULES.get(action, '成功')}）{float(bonuses[action]):+g}"
                     for action in ACTION_NAMES
                     if float(bonuses.get(action, 0.0) or 0.0) != 0.0
                 )

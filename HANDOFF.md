@@ -12,7 +12,7 @@
 - **无界面训练环境 `sim/hb-env.mjs` 已完成**（复用 `game.mjs`、双座位同时选动作同时结算、支持 JSON 行 worker 批量调用），并有自动化测试。
 - **统一人机对战与真人素材闭环已完成**：页面只保留单个「人机对战」入口，不再显示简单/一般/困难/研究档。服务端每次开局和重赛都从 `sim/weights/pool/manifest.json` 的当前随机池（4 个通用模型 + 7 个英雄专精 + 内置 `berserker-rule`，共 12 个策略；一键训练纳池按同系列/4 通用槽位规则迭代成员）均匀抽取，对局进行中不公开型号；结束后历史记录通过 `aiModel` 保存并显示本局真实模型型号。所有统一人机对局都会采集真人行动、购买、观测与终局素材。
 - **反打教师与新候选已接入训练**：`sim/scripted_counter.py` 实现“前段格挡/技能、后段祈福买装”的规则教师；`sim/human_data.py` 校正并加载旧真人记录。反打路线最佳点 `ppo-equipment-v27-counter-refine/ckpt_1120.pt` 已导出为 `sim/weights/counter.json`，但 PPO 最终仍偏向前期买甲，未保留完整反打路线，仅作为隐藏研究对手。
-- **当前 Node 测试 100/100 通过，Python 单测 105/105 通过**（`node --test` / `python -m pytest -q`）；统一入口、随机内部模型、进行中身份隐藏、历史型号记录与旧记录回填、完整真人素材采集、反打教师、真人数据校正、训练环境对拍及一键训练/动作强化/满槽资格赛/规则模型基线评估均有自动化覆盖。
+- **当前 Node 测试 100/100 通过，Python 单测 106/106 通过**（`node --test` / `python -m pytest -q`）；统一入口、随机内部模型、进行中身份隐藏、历史型号记录与旧记录回填、完整真人素材采集、反打教师、真人数据校正、训练环境对拍及一键训练/动作强化/满槽资格赛/规则模型基线评估均有自动化覆盖。
 - **提交状态**：截至 2026-12-21 的改动（一键训练脚本、动作强化、铁壁/庇佑规则调整、购买统计、纳池改为专精同英雄迭代 + 通用 4 槽满槽资格赛（守擂模型可自选/可跨系列）、评估固定加入狂战士规则基线、随机池恢复与文档整理）已提交并推送到 `main`；`.workbuddy/`、`.pytest_cache/`、`__pycache__/`、`sim/runs/`、`data/` 已忽略，不随仓库提交。
 
 ---
@@ -22,7 +22,7 @@
 - 技术栈：Node.js 纯内置模块（零第三方依赖），浏览器端原生 JS + Canvas 2D；手机免 Python。
 - 当前 Node：`v23.9.0`（要求 `>=18`）。
 - 启动服务：`cd D:\HeroBattle; node server.mjs`（默认端口 8000，自动拉起 cpolar 穿透）；测试用 `node server.mjs --port 8127 --no-tunnel`。
-- 运行测试：`cd D:\HeroBattle; node --test`（当前 **100/100 通过**，约 3 秒）；Python 训练端 `& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q`（当前 **105/105 通过**，约 20 秒）。
+- 运行测试：`cd D:\HeroBattle; node --test`（当前 **100/100 通过**，约 3 秒）；Python 训练端 `& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q`（当前 **106/106 通过**，约 20 秒）。
 - 最近一次提交：见 `git log -1`（2026-12-21：一键训练脚本 / 动作强化、铁壁与守护庇佑规则调整、购买统计口径、文档整理与随机池纳新）。
 - **Python 训练虚拟环境（用户已拍板）**：复用 `D:\mycuda\envs\mycuda\python.exe`（只用于离线训练/评估/导出，游戏运行不依赖 Python）
   - Python 3.10.19，`torch 2.11.0+cu128`，`torch.cuda.is_available() == True`（RTX 5060 Laptop 8GB），`numpy 2.2.6`。
@@ -227,7 +227,7 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 ## 6. 验证记录（2026-12-21 更新）
 
 - `cd D:\HeroBattle; node --test` → **100 tests / 100 pass / 0 fail**。
-- `& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q` → **105 passed**。
+- `& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q` → **106 passed**。
 - 自动化覆盖（最新）：
   - `tests/game.test.mjs` / `tests/server.test.mjs` / `tests/history.test.mjs`：规则数值（铁壁 3 层 +10/+15%、守护 4 层减免、庇佑效果超群与暴击叠加、穿隙、狂怒、圣疗、奥术专注、技能冷却上限）、完整双人联机流程、存档与 SSE。
   - `tests/hb-env.test.mjs`：固定 seed 复现、双座位同时结算、非法动作原子拒绝、worker 单局/批量命令、`meta` 元数据断言。

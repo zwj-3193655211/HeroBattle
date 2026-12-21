@@ -263,6 +263,24 @@ def test_parse_action_target_accepts_decimal_and_percent():
         "pray": pytest.approx(0.05),
         "heal": pytest.approx(0.03),
     }
+
+
+def test_mixed_width_punctuation_and_negative_bonus():
+    # 中文/英文逗号、分号可任意混用（含全角/半角、空格）
+    assert parse_action_bonus("3，0.03;4,0.04") == {"pray": 0.03, "heal": 0.04}
+    assert parse_action_bonus("3,0.03；4，0.04") == {"pray": 0.03, "heal": 0.04}
+    assert parse_action_bonus("3，0.03；4，0.04") == {"pray": 0.03, "heal": 0.04}
+    assert parse_action_bonus("恢复，-0.03；3,-0.02") == {"heal": -0.03, "pray": -0.02}
+    assert parse_action_bonus("all，-0.01") == {
+        action: -0.01 for action in ACTION_NAMES
+    }
+    assert parse_action_target("3，5%；4,3%；恢复，2%") == {
+        "pray": pytest.approx(0.05),
+        "heal": pytest.approx(0.02),
+    }
+    assert is_action_spec("3，-0.03；4,0.04")
+    assert format_action_bonus({"pray": -0.03, "heal": -0.02}) == "pray,-0.03;heal,-0.02"
+    assert "pray -0.030" in format_action_bonus_text({"pray": -0.03})
     assert parse_action_target("pray,5%; heal,3%") == {
         "pray": pytest.approx(0.05),
         "heal": pytest.approx(0.03),
