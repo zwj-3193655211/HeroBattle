@@ -931,7 +931,8 @@ export function createHeroServer(options = {}) {
       const p = room.players[idx];
       return p && p.id === viewerSlotId ? '你' : '对手';
     };
-    const critNote = (ev) => (ev.crit ? '（暴击）' : '');
+    const superNote = (ev) => (ev.superEffective ? '（✨ 效果超群）' : '');
+    const critNote = (ev) => `${ev.crit ? '（暴击）' : ''}${superNote(ev)}`;
     const grazeGrowthNote = (ev) => {
       const growth = ev.grazeGrowth;
       if (!growth) return '';
@@ -996,21 +997,21 @@ export function createHeroServer(options = {}) {
           if (ev.heal > 0) {
             lines.push(`💖 ${me} 使用技能${skillName}，回复 ${ev.heal} 点生命${ev.superEffective ? '（✨ 效果超群）' : ''}`);
           } else {
-            lines.push(`🎇 ${me} 使用技能${skillName}，对 ${opp} 造成 ${ev.damage} 点伤害${ev.crit ? '（⚡ 技能暴击）' : ''}`);
+            lines.push(`🎇 ${me} 使用技能${skillName}，对 ${opp} 造成 ${ev.damage} 点伤害${ev.crit ? '（⚡ 技能暴击）' : ''}${superNote(ev)}`);
           }
         } else if (ev.type === 'pray') {
           if (!ev.success) {
             lines.push(`🍀 ${me} 的祈福被打断！`);
           } else if (ev.bonus === 'attack') {
-            lines.push(`🍀 ${me} 祈福成功：金币 +100，攻击 +10`);
+            lines.push(`🍀 ${me} 祈福成功：金币 +${ev.gold ?? 100}，攻击 +${ev.attack ?? 10}${superNote(ev)}`);
           } else {
-            lines.push(`🍀 ${me} 祈福成功：金币 +100，生命 +150`);
+            lines.push(`🍀 ${me} 祈福成功：金币 +${ev.gold ?? 100}，生命 +${ev.health ?? 150}${superNote(ev)}`);
           }
         } else if (ev.type === 'heal') {
           if (!ev.success) {
             lines.push(`💔 ${me} 的恢复被打断！`);
           } else {
-            lines.push(`💖 ${me} 恢复 ${ev.value} 点生命`);
+            lines.push(`💖 ${me} 恢复 ${ev.value} 点生命${superNote(ev)}`);
           }
         } else if (ev.type === 'block') {
           lines.push(`🛡️ ${me} 摆出了防御姿态`);

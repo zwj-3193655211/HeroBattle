@@ -10,19 +10,20 @@ export const ACTIONS = ['attack', 'skill', 'pray', 'heal', 'block'];
 export const BASE_BLOCK = 225;          // 基础格挡值
 export const CRIT_CHANCE = 0.3;         // 基础暴击率
 export const CRIT_MULT = 1.5;           // 基础暴击倍率
+export const SUPER_EFFECTIVE_MULT = 1.5; // 「效果超群」收益倍率
 export const ATTACK_MIN_RATE = 0.8;     // 普攻下限：攻击力 × 80%（向上取整）
 export const HEAL_ACTION = 250;         // 恢复行动的基础治疗量
 export const SKILL_COOLDOWN_CAP = 5;    // 技能冷却上限：达到后每多用一次也不再增加
 
 /** 成长型英雄特性参数 */
 export const TRAIT_PARAMS = {
-  ironwall: { startBlock: 245, stepBlock: 5, maxBlock: 300, maxStacks: 11, counterDamageStep: 0.05 },
+  ironwall: { startBlock: 245, stepBlock: 10, maxStacks: 3, counterDamageStep: 0.15 },
   guard: {
     baseReduction: 0.25,
     stepReduction: 0.25,
     maxReduction: 1.0,
     maxStacks: 4,
-    blessingGuaranteedCrit: true,
+    blessingGuaranteedSuper: true,
     blockTriggersGuard: true,
   },
   graze: { basePenetrationPct: 20, penetrationStepPct: 3, attackStep: 3, maxStacks: 6, triggersOnAnyBlock: true },
@@ -33,10 +34,10 @@ export const TRAIT_PARAMS = {
 };
 
 export const HERO_TRAITS = {
-  ironwall: { name: '铁壁', desc: '格挡值 245 起，每次完全格挡 +5（上限 300）；每层使自己的格挡反击伤害 +5%' },
-  guard: { name: '守护', desc: '受到命中暴击时获得「庇佑」，并叠加守护：每层使所受暴击倍率 −0.25（最多 4 层，最低 1.0 免暴）；完全格挡成功且对方的攻击触发了暴击判定时，同样叠加守护并获得「庇佑」；庇佑会强化下一次普攻或格挡反击，必定暴击' },
+  ironwall: { name: '铁壁', desc: '格挡值 245 起，每次完全格挡 +10（最多 3 层，最高 275）；每层使自己的格挡反击伤害 +15%' },
+  guard: { name: '守护', desc: '受到命中暴击时获得「庇佑」，并叠加守护：每层使所受暴击倍率 −0.25（最多 4 层，最低 1.0 免暴）；完全格挡成功且对方的攻击触发了暴击判定时，同样叠加守护并获得「庇佑」；庇佑使下一次行动必定「效果超群」（普攻/格挡反击、技能、恢复、祈福都生效，收益 ×1.5），普攻/反击/伤害技能可与暴击叠加（×1.5 ×1.5）' },
   graze: { name: '穿隙', desc: '对手选择格挡时触发（包括完全格挡与势均力敌）：实际伤害 = 溢出伤害 + 四舍五入(被格挡部分 × 穿透率)。初始穿透 20%，每次触发 +3 个百分点且攻击力 +3（最多 6 层，最高 38%）；未格挡不触发也不叠层' },
-  arcane: { name: '奥术专注', desc: '每释放一次技能，后续技能效果（伤害与技能治疗）永久 +5%（最多 6 层，+30%），不增幅通用「恢复」；技能另有 20% 暴击几率，每层奥术专注再 +4%（最多 44%）：伤害技能暴击 ×1.5 并可触发圣骑士的守护，治疗技能暴击称「效果超群」×1.5 且不触发守护' },
+  arcane: { name: '奥术专注', desc: '每释放一次技能，后续技能效果（伤害与技能治疗）永久 +5%（最多 6 层，+30%），不增幅通用「恢复」；技能另有 20% 暴击几率，每层奥术专注再 +4%（最多 44%）：伤害技能暴击 ×1.5 并可触发圣骑士的守护，治疗技能暴击同样称「效果超群」×1.5 且不触发守护' },
   frenzy: { name: '狂怒', desc: '每累计损失初始生命的 10%：暴击率 +2%、暴击倍率 +0.04（永久，最多 20 层）' },
   grace: { name: '圣疗', desc: '每次成功治疗（恢复或治疗技能），后续治疗永久 +8%（最多 5 层，+40%）' },
   deadly: { name: '致命', desc: '攻击力 +10%（基础、装备、祈福都乘）' },
@@ -100,7 +101,7 @@ export class Fighter {
     this.attackPower = attackPower; // 基础 + 装备 + 祈福（未计特性修正）
     this.trait = trait && HERO_TRAITS[trait] ? trait : null;
     this.traitStacks = 0; // 特性层数：铁壁/守护/穿隙/奥术专注/圣疗各自含义见 traitView
-    this.guardBlessed = false; // 守护庇佑：可作用于下一次进攻
+    this.guardBlessed = false; // 守护庇佑：使下一次行动必定「效果超群」
     this.guardBlessingActive = false; // 回合开始时启用，避免同回合新获得的庇佑提前生效
     this.guardRoundActive = false;
     this.gold = START_GOLD;
@@ -131,7 +132,7 @@ export class Fighter {
   getBlockValue() {
     if (this.trait === 'ironwall') {
       const p = TRAIT_PARAMS.ironwall;
-      return Math.min(p.maxBlock, p.startBlock + p.stepBlock * this.traitStacks);
+      return p.startBlock + p.stepBlock * Math.min(this.traitStacks, p.maxStacks);
     }
     return BASE_BLOCK;
   }
@@ -147,11 +148,6 @@ export class Fighter {
   getCritProfile() {
     let chance = CRIT_CHANCE;
     let mult = CRIT_MULT;
-    const blessingCanAttack =
-      this.guardBlessingActive || (!this.guardRoundActive && this.guardBlessed);
-    if (this.trait === 'guard' && blessingCanAttack) {
-      return { chance: 1, mult };
-    }
     if (this.trait === 'frenzy') {
       const layers = this.getFrenzyLayers();
       chance += TRAIT_PARAMS.frenzy.chanceStep * layers;
@@ -201,7 +197,7 @@ export class Fighter {
       const reduction = Math.min(p.maxReduction, p.baseReduction + p.stepReduction * (k - 1));
       const nextMult = Math.max(1, CRIT_MULT - reduction);
       const guardNote = nextMult <= 1 ? '免疫暴击' : `受暴击降为${fmtNumber(nextMult)}`;
-      note = this.guardBlessed || this.guardBlessingActive ? `庇佑待发：下一次普攻/反击必暴 · ${guardNote}` : guardNote;
+      note = this.guardBlessed || this.guardBlessingActive ? `庇佑待发：下一次行动必定效果超群 · ${guardNote}` : guardNote;
     } else if (this.trait === 'graze') {
       note = `穿透 ${this.getGrazePenetrationPct()}% · 攻击 +${stacks * p.attackStep}`;
     } else if (this.trait === 'arcane') {
@@ -280,16 +276,30 @@ function fmtNumber(n, digits = 2) {
   return String(Number(n.toFixed(digits)));
 }
 
+/** 圣骑士是否有可用的「庇佑」：回合开始时启用的庇佑，或回合外直接设置的待发庇佑 */
+function hasBlessing(f) {
+  if (f.trait !== 'guard') return false;
+  if (f.guardBlessingActive) return true;
+  return !f.guardRoundActive && f.guardBlessed;
+}
+
+/** 消耗庇佑：返回本次行动是否因此触发「效果超群」（收益 ×1.5） */
+function consumeBlessing(f) {
+  if (!hasBlessing(f)) return false;
+  if (f.guardBlessingActive) f.guardBlessingActive = false;
+  else f.guardBlessed = false;
+  return true;
+}
+
 /** 计算一次普攻的原始伤害与暴击结果（不处理格挡；守护的层数在伤害真正命中后再累加） */
 function rollBasicAttack(attacker, defender, rng) {
   const atk = attacker.getAttack();
   const lo = Math.ceil(atk * ATTACK_MIN_RATE);
   let damage = randInt(Math.min(lo, atk), atk, rng);
   const profile = attacker.getCritProfile();
-  const guaranteedCrit = attacker.trait === 'guard' && attacker.guardBlessingActive;
-  if (guaranteedCrit) attacker.guardBlessingActive = false;
-  // 庇佑是确定性暴击，不消耗一次随机判定；普通暴击仍按原概率掷骰。
-  const critRoll = guaranteedCrit || rng() < profile.chance;
+  // 庇佑不改变暴击判定，只让本次普攻/格挡反击必定「效果超群」并与暴击叠加
+  const superEffective = consumeBlessing(attacker);
+  const critRoll = rng() < profile.chance;
   let crit = false;
   let critImmune = false;
   let critMult = 1;
@@ -307,44 +317,49 @@ function rollBasicAttack(attacker, defender, rng) {
       critMult = profile.mult;
       crit = true;
     }
-    if (crit) damage = Math.round(damage * critMult);
   }
-  return { damage, crit, critImmune, critMult, guardK, guaranteedCrit };
+  const mult = (crit ? critMult : 1) * (superEffective ? SUPER_EFFECTIVE_MULT : 1);
+  if (mult !== 1) damage = Math.round(damage * mult);
+  return { damage, crit, critImmune, critMult, guardK, superEffective };
 }
 
-/** 伤害技能的暴击判定：只有法师有技能暴击率；暴击倍率可被圣骑士的守护削弱 */
+/** 伤害技能的暴击判定：只有法师有技能暴击率；暴击倍率可被圣骑士的守护削弱；庇佑使本次必定效果超群 */
 function rollSkillAttack(attacker, defender, rng, chance) {
   const base = Math.round(attacker.skill.damage * (1 + attacker.getArcaneBonus()));
-  const roll = { damage: base, crit: false, critImmune: false, critMult: 1, guardK: 0, guaranteedCrit: false };
+  const superEffective = consumeBlessing(attacker);
+  const roll = { damage: base, crit: false, critImmune: false, critMult: 1, guardK: 0, superEffective };
   // 没有技能暴击率的英雄不掷骰，随机序列与其他英雄保持一致
-  if (chance <= 0) return roll;
-  if (rng() >= chance) return roll;
-  if (defender && defender.trait === 'guard') {
-    const gp = TRAIT_PARAMS.guard;
-    roll.guardK = Math.min(defender.traitStacks + 1, gp.maxStacks);
-    const reduction = Math.min(gp.maxReduction, gp.baseReduction + gp.stepReduction * (roll.guardK - 1));
-    roll.critMult = Math.max(1, CRIT_MULT - reduction);
-    if (roll.critMult > 1) roll.crit = true;
-    else roll.critImmune = true;
-  } else {
-    roll.critMult = CRIT_MULT;
-    roll.crit = true;
+  if (chance > 0 && rng() < chance) {
+    if (defender && defender.trait === 'guard') {
+      const gp = TRAIT_PARAMS.guard;
+      roll.guardK = Math.min(defender.traitStacks + 1, gp.maxStacks);
+      const reduction = Math.min(gp.maxReduction, gp.baseReduction + gp.stepReduction * (roll.guardK - 1));
+      roll.critMult = Math.max(1, CRIT_MULT - reduction);
+      if (roll.critMult > 1) roll.crit = true;
+      else roll.critImmune = true;
+    } else {
+      roll.critMult = CRIT_MULT;
+      roll.crit = true;
+    }
   }
-  if (roll.crit) roll.damage = Math.round(base * roll.critMult);
+  const mult = (roll.crit ? roll.critMult : 1) * (superEffective ? SUPER_EFFECTIVE_MULT : 1);
+  if (mult !== 1) roll.damage = Math.round(base * mult);
   return roll;
 }
 
 /** 暴击战报后缀 */
 function critNoteOf(roll) {
   if (roll.crit) {
-    if (roll.guardK) {
-      return `（⚡ ${roll.guaranteedCrit ? '庇佑必暴' : '暴击'} ×${fmtNumber(roll.critMult)}，守护削弱）`;
-    }
-    return roll.guaranteedCrit ? '（⚡ 庇佑必暴）' : '（⚡ 暴击）';
+    if (roll.guardK) return `（⚡ 暴击 ×${fmtNumber(roll.critMult)}，守护削弱）`;
+    return '（⚡ 暴击）';
   }
-  if (roll.guaranteedCrit && roll.critImmune) return '（庇佑必暴被守护抵消）';
   if (roll.critImmune) return '（守护免疫暴击）';
   return '';
+}
+
+/** 「效果超群」战报后缀 */
+function superNoteOf(roll) {
+  return roll.superEffective ? `（✨ 效果超群 ×${fmtNumber(SUPER_EFFECTIVE_MULT)}）` : '';
 }
 
 /** 圣骑士受到暴击命中后累加守护层数，并获得一次可在后续回合使用的庇佑 */
@@ -359,16 +374,17 @@ function addGuardStack(defender, roll) {
 }
 
 function guardBlessingNote(gained) {
-  return gained ? '；获得「庇佑」，下一次普攻或格挡反击必定暴击' : '';
+  return gained ? '；获得「庇佑」，下一次行动必定「效果超群」（收益 ×1.5）' : '';
 }
 
 function guardAttackEventFields(roll, gainedBlessing = false) {
-  if (!roll.guardK && !roll.guaranteedCrit && !gainedBlessing) return {};
-  return {
-    critMult: roll.critMult,
-    guaranteedCrit: roll.guaranteedCrit,
-    guardBlessed: gainedBlessing,
-  };
+  const fields = {};
+  if (roll.guardK || gainedBlessing) {
+    fields.critMult = roll.critMult;
+    fields.guardBlessed = gainedBlessing;
+  }
+  if (roll.superEffective) fields.superEffective = true;
+  return fields;
 }
 
 /** 游侠每次实际触发穿隙后累加层数 */
@@ -473,7 +489,7 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
   for (const f of [a, b]) {
     f.guardBlessingActive = f.trait === 'guard' && f.guardBlessed;
     f.guardRoundActive = true;
-    // 本回合新获得的庇佑只进入待发状态，不能反过来强化同回合已经选定的攻击。
+    // 本回合新获得的庇佑只进入待发状态，不能反过来强化同回合已经选定的行动。
     f.guardBlessed = false;
   }
   for (const [me, opp] of pairs) {
@@ -489,7 +505,7 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
     const blockerLabel = labelOf(blocker, blockerIdx);
     const attackerLabel = labelOf(originalAttacker, attackerIdx);
     const roll = rollBasicAttack(blocker, originalAttacker, rng);
-    // 战士「铁壁」：每层使自己的格挡反击伤害 +5%
+    // 战士「铁壁」：每层使自己的格挡反击伤害 +15%
     let counterNote = '';
     if (blocker.trait === 'ironwall') {
       const p = TRAIT_PARAMS.ironwall;
@@ -502,7 +518,7 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
     }
     const gainedBlessing = addGuardStack(originalAttacker, roll);
     applyDamage(originalAttacker, roll.damage);
-    const note = critNoteOf(roll);
+    const note = critNoteOf(roll) + superNoteOf(roll);
     lines.push(`⚔️ ${blockerLabel} 格挡反击，对 ${attackerLabel} 造成 ${roll.damage} 点伤害${note}${counterNote}${guardBlessingNote(gainedBlessing)}`);
     events.push({
       type: 'attack',
@@ -523,7 +539,7 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
 
     if (act === 'attack') {
       const roll = rollBasicAttack(me, opp, rng);
-      const note = critNoteOf(roll);
+      const note = critNoteOf(roll) + superNoteOf(roll);
 
       if (opp.isBlocking) {
         const bv = opp.getBlockValue();
@@ -583,6 +599,7 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
             events.push({
               type: 'attack', actor: meIdx, target: oppIdx, damage: roll.damage, crit: roll.crit,
               outcome: 'tie', block: bv, effective: 0,
+              ...guardAttackEventFields(roll),
             });
           }
         } else {
@@ -629,12 +646,13 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
       const skillCritChance = me.getSkillCritChance();
 
       if (me.skill.heal > 0) {
-        // 治疗技能：暴击称「效果超群」，治疗量 ×1.5；不触发圣骑士的守护
+        // 治疗技能：法师暴击或圣骑士庇佑使本次治疗必定「效果超群」×1.5；不触发圣骑士的守护
         let amount = healAmount(me, me.skill.heal, true);
-        const superEffective = skillCritChance > 0 && rng() < skillCritChance;
-        if (superEffective) amount = Math.round(amount * CRIT_MULT);
+        const blessedSuper = consumeBlessing(me);
+        const superEffective = blessedSuper || (skillCritChance > 0 && rng() < skillCritChance);
+        if (superEffective) amount = Math.round(amount * SUPER_EFFECTIVE_MULT);
         const healed = applyHeal(me, amount);
-        const critNote = superEffective ? `（✨ 效果超群 ×${fmtNumber(CRIT_MULT)}）` : '';
+        const critNote = superEffective ? `（✨ 效果超群 ×${fmtNumber(SUPER_EFFECTIVE_MULT)}）` : '';
         lines.push(`💖 ${meLabel} 使用【${me.skill.name}】，回复 ${healed} 点生命${skillNote}${critNote}`);
         events.push({
           type: 'skill', actor: meIdx, target: meIdx, skill: me.skill.name,
@@ -643,15 +661,16 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
         if (me.trait === 'arcane' && me.traitStacks < TRAIT_PARAMS.arcane.maxStacks) me.traitStacks += 1;
         if (me.trait === 'grace' && me.traitStacks < TRAIT_PARAMS.grace.maxStacks) me.traitStacks += 1;
       } else {
-        // 伤害技能：法师有技能暴击判定，暴击倍率会被圣骑士的守护削弱，并可触发守护
+        // 伤害技能：法师有技能暴击判定，暴击倍率会被圣骑士的守护削弱，并可触发守护；
+        // 庇佑使本次必定「效果超群」×1.5，可与暴击叠加（×1.5 ×1.5）
         const roll = rollSkillAttack(me, opp, rng, skillCritChance);
         const gainedBlessing = addGuardStack(opp, roll);
         applyDamage(opp, roll.damage);
-        const critNote = critNoteOf(roll);
+        const critNote = critNoteOf(roll) + superNoteOf(roll);
         lines.push(`🎇 ${meLabel} 使用【${me.skill.name}】，对 ${oppLabel} 造成 ${roll.damage} 点伤害${skillNote}${critNote}${guardBlessingNote(gainedBlessing)}`);
         events.push({
           type: 'skill', actor: meIdx, target: oppIdx, skill: me.skill.name, damage: roll.damage,
-          crit: roll.crit, critMult: roll.critMult, superEffective: false,
+          crit: roll.crit, critMult: roll.critMult, superEffective: roll.superEffective,
           guardBlessed: gainedBlessing,
         });
         if (me.trait === 'arcane' && me.traitStacks < TRAIT_PARAMS.arcane.maxStacks) me.traitStacks += 1;
@@ -661,15 +680,27 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
         lines.push(`🍀 ${meLabel} 的祈福被打断！`);
         events.push({ type: 'pray', actor: meIdx, success: false });
       } else {
-        me.gold += 100;
+        const superEffective = consumeBlessing(me);
+        const mult = superEffective ? SUPER_EFFECTIVE_MULT : 1;
+        const superNote = superEffective ? `（✨ 效果超群 ×${fmtNumber(SUPER_EFFECTIVE_MULT)}）` : '';
+        const gold = Math.round(100 * mult);
+        me.gold += gold;
         if (rng() < 0.5) {
-          me.attackPower += 10;
-          lines.push(`🍀 ${meLabel} 祈福成功：金币 +100，攻击 +10`);
-          events.push({ type: 'pray', actor: meIdx, success: true, gold: 100, bonus: 'attack', attack: 10 });
+          const attackGain = Math.round(10 * mult);
+          me.attackPower += attackGain;
+          lines.push(`🍀 ${meLabel} 祈福成功：金币 +${gold}，攻击 +${attackGain}${superNote}`);
+          events.push({
+            type: 'pray', actor: meIdx, success: true, gold, bonus: 'attack', attack: attackGain,
+            ...(superEffective ? { superEffective: true } : {}),
+          });
         } else {
-          me.health += 150;
-          lines.push(`🍀 ${meLabel} 祈福成功：金币 +100，生命 +150`);
-          events.push({ type: 'pray', actor: meIdx, success: true, gold: 100, bonus: 'health', health: 150 });
+          const healthGain = Math.round(150 * mult);
+          me.health += healthGain;
+          lines.push(`🍀 ${meLabel} 祈福成功：金币 +${gold}，生命 +${healthGain}${superNote}`);
+          events.push({
+            type: 'pray', actor: meIdx, success: true, gold, bonus: 'health', health: healthGain,
+            ...(superEffective ? { superEffective: true } : {}),
+          });
         }
       }
     } else if (act === 'heal') {
@@ -677,10 +708,16 @@ export function resolveRoundDetailed(a, b, rng = Math.random, labels = []) {
         lines.push(`💔 ${meLabel} 的恢复被打断！`);
         events.push({ type: 'heal', actor: meIdx, success: false });
       } else {
-        const amount = healAmount(me, HEAL_ACTION, false);
+        const superEffective = consumeBlessing(me);
+        let amount = healAmount(me, HEAL_ACTION, false);
+        if (superEffective) amount = Math.round(amount * SUPER_EFFECTIVE_MULT);
         const healed = applyHeal(me, amount);
-        lines.push(`💖 ${meLabel} 恢复 ${healed} 点生命`);
-        events.push({ type: 'heal', actor: meIdx, success: true, value: healed });
+        const superNote = superEffective ? `（✨ 效果超群 ×${fmtNumber(SUPER_EFFECTIVE_MULT)}）` : '';
+        lines.push(`💖 ${meLabel} 恢复 ${healed} 点生命${superNote}`);
+        events.push({
+          type: 'heal', actor: meIdx, success: true, value: healed,
+          ...(superEffective ? { superEffective: true } : {}),
+        });
         if (me.trait === 'grace' && me.traitStacks < TRAIT_PARAMS.grace.maxStacks) me.traitStacks += 1;
       }
     } else if (act === 'block') {
@@ -747,10 +784,10 @@ export function judgeRound(a, b, round, labels = []) {
 export const RULES_TEXT = [
   '每回合双方同时秘密选择一项行动：攻击 / 技能 / 祈福 / 恢复 / 格挡，双方都提交后一起结算。',
   '攻击：造成 [攻击力×80%（向上取整）, 攻击力] 的随机伤害，有 30% 基础暴击率（伤害 ×1.5）。',
-  '技能：伤害技能造成固定伤害并无视格挡；治疗技能「沐浴神光」回复 220 生命，不打断对手的祈福或恢复。使用后进入冷却，每多用一次冷却 +1（冷却上限 5 回合，达到上限后不再增加）。除法师外技能不会暴击；法师的技能另有暴击判定：基础 20%，每层「奥术专注」再 +4%（最高 44%）。伤害技能暴击时伤害 ×1.5，暴击倍率会被圣骑士的守护削弱，并可触发圣骑士的守护与庇佑；治疗技能暴击称「效果超群」，治疗量 ×1.5，且不触发圣骑士的守护。',
-  '祈福：金币 +100，并有 50% 概率攻击 +10、50% 概率生命 +150；恢复：回复 250 生命。二者只有被对手选择普攻或伤害技能时才会被打断，纯治疗技能不会打断。游戏没有生命上限，治疗可以超过初始生命。',
+  '技能：伤害技能造成固定伤害并无视格挡；治疗技能「沐浴神光」回复 220 生命，不打断对手的祈福或恢复。使用后进入冷却，每多用一次冷却 +1（冷却上限 5 回合，达到上限后不再增加）。除法师外技能不会暴击；法师的技能另有暴击判定：基础 20%，每层「奥术专注」再 +4%（最高 44%）。伤害技能暴击时伤害 ×1.5，暴击倍率会被圣骑士的守护削弱，并可触发圣骑士的守护与庇佑；治疗技能暴击称「效果超群」，治疗量 ×1.5，且不触发圣骑士的守护。圣骑士的「庇佑」会让下一次行动（包括技能）也必定「效果超群」。',
+  '祈福：金币 +100，并有 50% 概率攻击 +10、50% 概率生命 +150；恢复：回复 250 生命。二者只有被对手选择普攻或伤害技能时才会被打断，纯治疗技能不会打断。游戏没有生命上限，治疗可以超过初始生命。「效果超群」时祈福收益 ×1.5（金币 +150、攻击 +15 或生命 +225），恢复 ×1.5（回复 375）。',
   '格挡：抵挡最多 225 点普攻伤害（战士「铁壁」更高）；伤害低于格挡值时，被攻击方完全格挡，格挡者立刻打出一次普攻反击；伤害恰好等于格挡值时称为「势均力敌」，被攻击方不扣血且不触发反击；伤害高于格挡值时，被攻击方只承受超出部分。完全格挡成功且对方的攻击触发了暴击判定时，圣骑士同样叠加守护并获得「庇佑」。',
   '购买装备：花费金币永久提升攻击 / 生命，不消耗行动、不限购买次数，战斗中随时可买。',
-  '英雄特性（可成长）：铁壁每次完全格挡 +5 格挡值，并且每层使自己的格挡反击伤害 +5%；守护受到命中暴击（含法师的技能暴击）后获得「庇佑」并叠加守护：每层所受暴击倍率 −0.25，最多 4 层（累计 −0.25、−0.50、−0.75、−1.00），最终按 max(1, 攻击者当前暴击倍率 − 守护减免) 结算；完全格挡成功且敌方攻击触发暴击判定时同样叠加守护并获得庇佑；庇佑会保留到后续回合，使下一次普攻或格挡反击必定暴击，但不增幅不会暴击的伤害技能；穿隙在对手选择格挡时触发（包括完全格挡与势均力敌），实际伤害 = 溢出部分 + 四舍五入(被格挡部分 × 当前穿透率)，初始穿透 20%，每次触发 +3 个百分点且攻击力 +3（最多 6 层，最高穿透 38%）；未格挡不触发也不叠层；奥术专注每次施法提高后续技能效果（含技能治疗，不含通用恢复），同时技能获得 20% 暴击几率、每层再 +4%（最高 44%）；狂怒按累计已损失生命 / 初始生命叠层（每 10% 一层，永久保留，最多 20 层，每层暴击率 +2%、暴击倍率 +0.04）；圣疗每次成功治疗提高后续治疗（恢复与治疗技能都生效）；致命攻击力 +10%。',
+  '英雄特性（可成长）：铁壁每次完全格挡 +1 层（最多 3 层），每层使格挡值 +10（245 起，最高 275）且自己的格挡反击伤害 +15%；守护受到命中暴击（含法师的技能暴击）后获得「庇佑」并叠加守护：每层所受暴击倍率 −0.25，最多 4 层（累计 −0.25、−0.50、−0.75、−1.00），最终按 max(1, 攻击者当前暴击倍率 − 守护减免) 结算；完全格挡成功且敌方攻击触发暴击判定时同样叠加守护并获得庇佑；庇佑会保留到后续回合，使下一次行动必定「效果超群」（对普攻/格挡反击、伤害或治疗技能、恢复、祈福都生效，被打断的祈福/恢复不消耗庇佑）：该次收益 ×1.5，普攻/反击/伤害技能的效果超群可与暴击叠加（×1.5 ×1.5）；穿隙在对手选择格挡时触发（包括完全格挡与势均力敌），实际伤害 = 溢出部分 + 四舍五入(被格挡部分 × 当前穿透率)，初始穿透 20%，每次触发 +3 个百分点且攻击力 +3（最多 6 层，最高穿透 38%）；未格挡不触发也不叠层；奥术专注每次施法提高后续技能效果（含技能治疗，不含通用恢复），同时技能获得 20% 暴击几率、每层再 +4%（最高 44%）；狂怒按累计已损失生命 / 初始生命叠层（每 10% 一层，永久保留，最多 20 层，每层暴击率 +2%、暴击倍率 +0.04）；圣疗每次成功治疗提高后续治疗（恢复与治疗技能都生效）；致命攻击力 +10%。',
   '30 回合仍未分胜负则按「当前生命 / 初始生命」的比例判定；血量归零则落败，双方同时归零为「玉石俱焚」。',
 ];

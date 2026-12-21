@@ -73,7 +73,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--seed", type=int, default=20261217)
     p.add_argument("--device", choices=["auto", "cpu", "cuda"], default="cpu")
     p.add_argument("--temperature", type=float, default=0.35)
-    p.add_argument("--pray-bias", type=float, default=0.0, help="仅评估用：给模型祈福 logit 加偏置")
     p.add_argument("--random-action-rate", type=float, default=0.0)
     p.add_argument("--random-buy-rate", type=float, default=0.0)
     p.add_argument("--opponent-temperature", type=float, default=0.35)
@@ -127,15 +126,11 @@ def choose_model_actions(
     temperature: float,
     random_action_rate: float,
     random_buy_rate: float,
-    pray_bias: float = 0.0,
     rng: np.random.Generator,
     torch_generator: torch.Generator | None,
 ) -> tuple[np.ndarray, np.ndarray]:
     with torch.no_grad():
         action_logits, buy_logits, _ = model(torch.from_numpy(obs).to(device))
-        if pray_bias != 0.0:
-            action_logits = action_logits.clone()
-            action_logits[:, 2] += pray_bias
         action = masked_sample(
             action_logits,
             torch.from_numpy(action_mask).to(device),
@@ -212,7 +207,6 @@ def choose_model_buys(
     temperature: float,
     random_action_rate: float,
     random_buy_rate: float,
-    pray_bias: float = 0.0,
     rng: np.random.Generator,
     torch_generator: torch.Generator | None,
     slot_index: int = -1,
@@ -221,9 +215,6 @@ def choose_model_buys(
     obs_tensor = torch.from_numpy(obs).to(device)
     with torch.no_grad():
         action_logits, _, _ = model(obs_tensor)
-        if pray_bias != 0.0:
-            action_logits = action_logits.clone()
-            action_logits[:, 2] += pray_bias
         action = masked_sample(
             action_logits,
             torch.from_numpy(action_mask).to(device),
@@ -475,7 +466,6 @@ def main() -> None:
                 temperature=args.temperature,
                 random_action_rate=args.random_action_rate,
                 random_buy_rate=args.random_buy_rate,
-                pray_bias=args.pray_bias,
                 rng=rng,
                 torch_generator=torch_generator,
                 slot_index=slot_index,

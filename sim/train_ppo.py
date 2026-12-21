@@ -28,6 +28,14 @@ REPO_DIR = Path(__file__).resolve().parent.parent
 if str(REPO_DIR) not in sys.path:
     sys.path.insert(0, str(REPO_DIR))
 
+from sim.action_shaping import (
+    apply_action_bonus,
+    apply_pray_bonus,
+    format_action_bonus_text,
+    format_action_target_text,
+    parse_action_bonus,
+    parse_action_target,
+)
 from sim.bridge import WorkerBridge
 from sim.combos import load_combo_sampler
 from sim.multibuy import (
@@ -77,6 +85,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--snapshot-every", type=int, default=10)
     p.add_argument("--pool-size", type=int, default=12)
     p.add_argument("--save-every", type=int, default=25)
+    p.add_argument(
+        "--target-games",
+        type=int,
+        default=0,
+        help="累计完成训练对局数达到该值后结束（0 表示不限制，仅按 --updates 结束）",
+    )
     p.add_argument("--out", type=str, default=str(REPO_DIR / "sim" / "runs" / "ppo-selfplay"))
     p.add_argument("--node", type=str, default=None)
     p.add_argument("--resume", type=str, default="", help="从已有 checkpoint 继续训练")
@@ -168,6 +182,57 @@ def parse_args() -> argparse.Namespace:
         "--moe-freeze-trunk",
         action="store_true",
         help="冻结 MoE 共享主干（只训练被路由到的专家），用于逐专家专精训练",
+    )
+    p.add_argument(
+        "--pray-bonus",
+        type=float,
+        default=0.0,
+        help="祈福奖励塑形（--action-bonus pray=X 的简写）：learner 每次成功祈福额外获得该奖励",
+    )
+    p.add_argument(
+        "--action-bonus",
+        type=str,
+        default="",
+        help=(
+            "动作奖励强化：如 3,0.03 或 3,0.03;4,0.04 或 all,0.02（多个动作用分号隔开）；"
+            "不给规则改数值，只在训练期为“成功的动作”额外加奖励"
+        ),
+    )
+    p.add_argument(
+        "--anchor-heroes",
+        nargs="*",
+        default=[],
+        help=(
+            "与 --anchors 一一对应的专精英雄名（random 表示不固定）；"
+            "让陪练锚点用自己的专精英雄出场，例如 战士 圣骑士"
+        ),
+    )
+    p.add_argument(
+        "--action-target",
+        type=str,
+        default="",
+        help=(
+            "动作预期训练：如 3,0.05 或 3,5%;4,3%（小数 / 百分数均可，多个动作用分号隔开），"
+            "也可 all,0.05；训练期把指定动作的平均出现概率拉向目标值"
+        ),
+    )
+    p.add_argument(
+        "--action-target-coef",
+        type=float,
+        default=None,
+        help="--action-target 辅助损失系数（默认 1.0）",
+    )
+    p.add_argument(
+        "--pray-target",
+        type=float,
+        default=0.0,
+        help="旧参数：等价于 --action-target pray=X（0..1，0 关闭）",
+    )
+    p.add_argument(
+        "--pray-target-coef",
+        type=float,
+        default=None,
+        help="旧参数：等价于 --action-target-coef",
     )
     return p.parse_args()
 
@@ -291,6 +356,21 @@ def anchor_policy_kl(
     )
 
 
+def masked_action_probability(
+    probs: torch.Tensor, action_mask: torch.Tensor, action_index: int
+) -> torch.Tensor:
+    """可用该动作的回合里的平均选择概率（该动作被掩码的回合不计入分母）。"""
+    legal = action_mask[:, action_index]
+    return (probs[:, action_index] * legal).sum() / legal.sum().clamp(min=1.0)
+
+
+def masked_pray_probability(
+    probs: torch.Tensor, action_mask: torch.Tensor, pray_index: int
+) -> torch.Tensor:
+    """兼容旧接口：可祈福局面的平均祈福概率。"""
+    return masked_action_probability(probs, action_mask, pray_index)
+
+
 def sequence_buy_logprob_entropy(
     buy_logits_slots: torch.Tensor,
     slot_masks: torch.Tensor,
@@ -337,6 +417,38 @@ def anchor_policy_kl_sequence(
     denom = valid_f.sum(dim=1).clamp(min=1.0)
     buy_kl = (kl_divergence(anchor_b, policy_b) * valid_f).sum(dim=1) / denom
     return action_kl + buy_kl.mean()
+
+
+_RANDOM_HERO_TOKENS = ("", "random", "-", "none", "随机")
+
+
+def parse_anchor_heroes(
+    anchor_heroes: list[str], hero_names: list[str]
+) -> list[int | None]:
+    """把 --anchor-heroes 的英雄名解析为英雄下标；random 等占位返回 None。"""
+    result: list[int | None] = []
+    for hero_name in anchor_heroes:
+        if hero_name in _RANDOM_HERO_TOKENS:
+            result.append(None)
+        elif hero_name in hero_names:
+            result.append(hero_names.index(hero_name))
+        else:
+            raise ValueError(f"未知的 anchor 英雄：{hero_name}")
+    return result
+
+
+def place_anchor_hero(
+    heroes: list[list[int]],
+    index: int,
+    learner_seats: np.ndarray,
+    opponent_id: int,
+    anchor_hero_indices: list[int | None],
+) -> None:
+    """把专精陪练锚点（opponent_id 为锚点下标）安排到它自己的英雄上。"""
+    if 0 <= opponent_id < len(anchor_hero_indices):
+        fixed_hero = anchor_hero_indices[opponent_id]
+        if fixed_hero is not None:
+            heroes[index][1 - int(learner_seats[index])] = int(fixed_hero)
 
 
 def sample_opponent_id(
@@ -457,6 +569,44 @@ def main() -> None:
             raise SystemExit("启用 --policy-kl 时必须通过 --resume 指定固定参考策略")
         if args.policy_kl_anchor and args.policy_kl <= 0.0:
             raise SystemExit("--policy-kl-anchor 需要同时启用正数 --policy-kl")
+        if args.target_games < 0:
+            raise SystemExit("--target-games 必须大于或等于 0")
+        try:
+            action_targets = parse_action_target(args.action_target)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+        legacy_target = float(args.pray_target or 0.0)
+        if not 0.0 <= legacy_target <= 1.0:
+            raise SystemExit("--pray-target 应在 0..1 之间")
+        if legacy_target > 0.0:
+            action_targets["pray"] = legacy_target
+        target_coef_raw = (
+            args.action_target_coef
+            if args.action_target_coef is not None
+            else args.pray_target_coef
+        )
+        action_target_coef = 1.0 if target_coef_raw is None else float(target_coef_raw)
+        if action_targets and action_target_coef <= 0.0:
+            raise SystemExit("启用 --action-target 时 --action-target-coef 必须大于 0")
+        for target_action in action_targets:
+            if target_action not in action_names:
+                raise SystemExit(f"动作预期包含未知动作：{target_action}")
+        if not math.isfinite(args.pray_bonus):
+            raise SystemExit("--pray-bonus 必须是有限数值")
+        try:
+            action_bonuses = parse_action_bonus(args.action_bonus)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+        if args.pray_bonus != 0.0:
+            merged = float(action_bonuses.get("pray", 0.0)) + float(args.pray_bonus)
+            if merged == 0.0:
+                action_bonuses.pop("pray", None)
+            else:
+                action_bonuses["pray"] = merged
+        pray_index = action_names.index("pray") if "pray" in action_names else 2
+        target_indices = {
+            action: action_names.index(action) for action in action_targets
+        }
 
         policy = ActorCritic(
             obs_dim=int(meta["feature_size"]),
@@ -611,10 +761,31 @@ def main() -> None:
             opponent_pool.append(frozen_copy(anchor_model.to(device)))
             opponent_pool_max_buys.append(checkpoint_max_buys(anchor_payload))
         anchor_count = len(opponent_pool)
+        anchor_hero_indices: list[int | None] = []
+        if args.anchor_heroes:
+            if len(args.anchor_heroes) != len(args.anchors):
+                raise SystemExit(
+                    f"--anchor-heroes 数量（{len(args.anchor_heroes)}）"
+                    f"必须与 --anchors（{len(args.anchors)}）一致"
+                )
+            try:
+                anchor_hero_indices = parse_anchor_heroes(
+                    list(args.anchor_heroes), list(meta["heroes"])
+                )
+            except ValueError as exc:
+                raise SystemExit(str(exc))
+        anchor_has_fixed_hero = any(hero is not None for hero in anchor_hero_indices)
         print(
             f"续训起点={start_update} 锚点={anchor_count} 最近快照上限={args.pool_size}",
             flush=True,
         )
+        if anchor_has_fixed_hero:
+            fixed_desc = [
+                f"{hero}({Path(path).stem})"
+                for hero, path in zip(args.anchor_heroes, args.anchors)
+                if hero not in ("", "random", "-", "none", "随机")
+            ]
+            print("陪练英雄固定=" + ", ".join(fixed_desc), flush=True)
         if combo_sampler is not None:
             info = combo_sampler.describe()
             print(
@@ -632,6 +803,18 @@ def main() -> None:
             print(
                 f"固定困难对手={args.hard_opponent} 温度={args.hard_opponent_temperature:.2f} "
                 f"出场概率={args.hard_opponent_prob:.0%}",
+                flush=True,
+            )
+        if action_bonuses:
+            print(
+                f"动作奖励强化={format_action_bonus_text(action_bonuses)}"
+                "（仅训练期奖励，不改游戏规则）",
+                flush=True,
+            )
+        if action_targets:
+            print(
+                f"动作预期训练={format_action_target_text(action_targets)}"
+                f"（辅助损失系数 {action_target_coef}，仅训练期）",
                 flush=True,
             )
 
@@ -653,9 +836,18 @@ def main() -> None:
                 dtype=np.int64,
             )
 
-        def make_reset_kwargs(count: int, reset_opp_ids: np.ndarray) -> dict[str, Any]:
+        def make_reset_kwargs(
+            count: int,
+            reset_opp_ids: np.ndarray,
+            seats: np.ndarray,
+        ) -> dict[str, Any]:
             payload: dict[str, Any] = {"seeds": [next_env_seed() for _ in range(count)]}
-            if combo_sampler is not None or specialist_hero_index is not None or args.moe:
+            if (
+                combo_sampler is not None
+                or specialist_hero_index is not None
+                or args.moe
+                or anchor_has_fixed_hero
+            ):
                 heroes: list[list[int]] = []
                 skills: list[list[int]] = []
                 for index in range(count):
@@ -665,9 +857,11 @@ def main() -> None:
                         h = [int(rng.integers(0, hero_count)), int(rng.integers(0, hero_count))]
                         s = [int(rng.integers(0, skill_count)), int(rng.integers(0, skill_count))]
                     if specialist_hero_index is not None:
+                        # 专精/MoE/狂战士规则时 learner 固定 0 号座位
                         h[0] = int(specialist_hero_index)
                         s[0] = int(rng.integers(0, skill_count))
-                    if int(reset_opp_ids[index]) == -4:
+                    opp_id = int(reset_opp_ids[index])
+                    if opp_id == -4:
                         if (
                             specialist_hero_index is None
                             and not args.moe
@@ -676,6 +870,10 @@ def main() -> None:
                             raise RuntimeError("狂战士规则对手需要 learner 固定 0 号座位")
                         h[1] = int(berserker_hero_index)
                         s[1] = int(healing_skill_index)
+                    else:
+                        place_anchor_hero(
+                            [h], 0, seats, opp_id, anchor_hero_indices
+                        )
                     heroes.append(h)
                     skills.append(s)
                 payload["heroes"] = heroes
@@ -683,7 +881,12 @@ def main() -> None:
             return payload
 
         opp_ids = sample_opp_ids(n)
-        initial_reset = make_reset_kwargs(n, opp_ids)
+        learner_seats = (
+            np.zeros(n, dtype=np.int64)
+            if (specialist_hero_index is not None or args.moe or args.berserker_rule_prob > 0.0)
+            else rng.integers(0, 2, size=n, dtype=np.int64)
+        )
+        initial_reset = make_reset_kwargs(n, opp_ids, learner_seats)
         initial_results = bridge.vec_reset(**initial_reset)["results"]
         obs_pair, action_pair, buy_pair = unpack_results(initial_results)
         gold_pair = unpack_gold(initial_results)
@@ -692,11 +895,6 @@ def main() -> None:
         if "heroes" in initial_reset:
             active_heroes[:] = np.asarray(initial_reset["heroes"], dtype=np.int64)
             active_skills[:] = np.asarray(initial_reset["skills"], dtype=np.int64)
-        learner_seats = (
-            np.zeros(n, dtype=np.int64)
-            if (specialist_hero_index is not None or args.moe or args.berserker_rule_prob > 0.0)
-            else rng.integers(0, 2, size=n, dtype=np.int64)
-        )
         rule_states = [BerserkerRuleState() for _ in range(n)]
         episode_rounds = np.zeros(n, dtype=np.int64)
 
@@ -712,9 +910,11 @@ def main() -> None:
         hero_games = np.zeros_like(hero_wins)
         started_at = time.time()
         metrics_file = metrics_path.open("a", encoding="utf-8")
+        last_update = start_update
 
         for local_update in range(1, args.updates + 1):
             update = start_update + local_update
+            last_update = update
             policy.eval()
             (obs_buf, action_mask_buf, buy_mask_buf, gold_buf, action_buf, buy_token_buf,
              logp_buf, value_buf, reward_buf, done_buf) = ([] for _ in range(10))
@@ -723,6 +923,8 @@ def main() -> None:
             batch_returns: list[float] = []
             buy_count = 0
             buy_any = 0
+            pray_actions = 0
+            action_bonus_triggers: dict[str, int] = {}
             steps_per_update = max(1, math.ceil(args.horizon / n))
 
             with torch.no_grad():
@@ -751,6 +953,7 @@ def main() -> None:
                     learner_buys = learner_sample["items"]
                     logp_l = learner_sample["logp"]
                     value_l = learner_sample["value"]
+                    pray_actions += int(np.count_nonzero(action_l == pray_index))
 
                     opp_action = np.zeros(n, dtype=np.int64)
                     opp_buy_map: dict[int, list[int]] = {}
@@ -867,7 +1070,7 @@ def main() -> None:
 
                     stepped = bridge.vec_step(
                         actions_batch,
-                        events=bool(args.berserker_rule_prob > 0.0),
+                        events=bool(args.berserker_rule_prob > 0.0 or action_bonuses),
                     )
                     results = stepped["results"]
                     if rule_idx.size:
@@ -881,6 +1084,19 @@ def main() -> None:
                         [r["rewards"][int(learner_seats[i])] for i, r in enumerate(results)],
                         dtype=np.float32,
                     )
+                    if action_bonuses:
+                        triggers = apply_action_bonus(
+                            rewards,
+                            results,
+                            learner_seats,
+                            action_l,
+                            action_names,
+                            action_bonuses,
+                        )
+                        for action_name, count in triggers.items():
+                            action_bonus_triggers[action_name] = (
+                                action_bonus_triggers.get(action_name, 0) + count
+                            )
                     dones = np.asarray([bool(r["done"]) for r in results], dtype=np.float32)
                     reward_buf.append(rewards)
                     done_buf.append(dones)
@@ -917,7 +1133,21 @@ def main() -> None:
                             episode_rounds[i] = 0
 
                         new_opp_ids = sample_opp_ids(int(done_indices.size))
-                        reset_kwargs = make_reset_kwargs(int(done_indices.size), new_opp_ids)
+                        for env_idx in done_indices:
+                            learner_seats[env_idx] = (
+                                0
+                                if (
+                                    specialist_hero_index is not None
+                                    or args.moe
+                                    or args.berserker_rule_prob > 0.0
+                                )
+                                else int(rng.integers(0, 2))
+                            )
+                        reset_kwargs = make_reset_kwargs(
+                            int(done_indices.size),
+                            new_opp_ids,
+                            learner_seats[done_indices],
+                        )
                         reset_results = bridge.vec_reset(
                             indices=[int(i) for i in done_indices],
                             **reset_kwargs,
@@ -936,15 +1166,6 @@ def main() -> None:
                                 active_skills[env_idx] = np.asarray(
                                     reset_kwargs["skills"][k], dtype=np.int64
                                 )
-                            learner_seats[env_idx] = (
-                                0
-                                if (
-                                    specialist_hero_index is not None
-                                    or args.moe
-                                    or args.berserker_rule_prob > 0.0
-                                )
-                                else int(rng.integers(0, 2))
-                            )
                             opp_ids[env_idx] = int(new_opp_ids[k])
                             rule_states[env_idx] = BerserkerRuleState()
 
@@ -1003,6 +1224,10 @@ def main() -> None:
             kls: list[float] = []
             anchor_kls: list[float] = []
             clip_fracs: list[float] = []
+            pray_probs: list[float] = []
+            target_prob_logs: dict[str, list[float]] = {
+                action: [] for action in action_targets
+            }
 
             for _epoch in range(args.epochs):
                 perm = torch.randperm(batch_size, device=device)
@@ -1018,6 +1243,9 @@ def main() -> None:
                     new_values = slot_values.view(batch_obs, max_buys)[:, 0]
                     dist_a, _ = policy.masked_distributions(
                         action_logits, buy_logits_slots[:, 0, :], am_flat[idx], bm_flat[idx]
+                    )
+                    mean_pray_prob = masked_pray_probability(
+                        dist_a.probs, am_flat[idx], pray_index
                     )
                     buy_logp, buy_entropy_slots = sequence_buy_logprob_entropy(
                         buy_logits_slots,
@@ -1055,6 +1283,17 @@ def main() -> None:
                         - args.entropy * entropy
                         + args.policy_kl * anchor_kl
                     )
+                    if action_targets:
+                        for target_action, target_value in action_targets.items():
+                            avg_prob = masked_action_probability(
+                                dist_a.probs,
+                                am_flat[idx],
+                                target_indices[target_action],
+                            )
+                            target_prob_logs[target_action].append(float(avg_prob.item()))
+                            loss = loss + action_target_coef * (
+                                avg_prob - target_value
+                            ).pow(2)
 
                     optimizer.zero_grad(set_to_none=True)
                     loss.backward()
@@ -1070,6 +1309,7 @@ def main() -> None:
                     kls.append(float(approx_kl))
                     anchor_kls.append(float(anchor_kl.item()))
                     clip_fracs.append(float(clip_frac))
+                    pray_probs.append(float(mean_pray_prob.item()))
 
             combo_updates = 0
             hero_updates = 0
@@ -1146,6 +1386,7 @@ def main() -> None:
                 "losses": batch_losses,
                 "draws": batch_draws,
                 "win_rate_total": total_wins / max(1, total_episodes),
+                "total_episodes": total_episodes,
                 "mean_return": float(ret_flat.mean().item()),
                 "policy_loss": float(np.mean(policy_losses)),
                 "value_loss": float(np.mean(value_losses)),
@@ -1155,6 +1396,14 @@ def main() -> None:
                 "clip_frac": float(np.mean(clip_fracs)),
                 "buy_rate": buy_any / max(1, batch_size),
                 "buys_per_round": buy_count / max(1, batch_size),
+                "pray_rate": pray_actions / max(1, batch_size),
+                "pray_prob": float(np.mean(pray_probs)),
+                "action_target_probs": {
+                    action: float(np.mean(values)) if values else None
+                    for action, values in target_prob_logs.items()
+                },
+                "pray_bonus_triggers": int(action_bonus_triggers.get("pray", 0)),
+                "action_bonus_triggers": action_bonus_triggers,
                 "pool_size": len(opponent_pool),
                 "combo_games_window": combo_games_window,
                 "combo_weight_updates": combo_updates,
@@ -1173,8 +1422,12 @@ def main() -> None:
             }
             metrics_file.write(json.dumps(metrics, ensure_ascii=False) + "\n")
             metrics_file.flush()
+            if args.target_games > 0:
+                progress = f"[u{update} 目标{args.target_games}局 已完成{total_episodes}局]"
+            else:
+                progress = f"[{update:03d}/{start_update + args.updates}]"
             print(
-                f"[{update:03d}/{start_update + args.updates}] "
+                f"{progress} "
                 f"win={metrics['win_rate_batch']:.3f} "
                 f"ret={metrics['mean_return']:.3f} "
                 f"ent={metrics['entropy']:.3f} "
@@ -1182,6 +1435,7 @@ def main() -> None:
                 f"anchor_kl={metrics['anchor_policy_kl']:.4f} "
                 f"buy={metrics['buy_rate']:.3f} "
                 f"buys={metrics['buys_per_round']:.2f} "
+                f"pray={metrics['pray_rate']:.3f} "
                 f"pool={len(opponent_pool)} "
                 f"elapsed={elapsed:.1f}s",
                 flush=True,
@@ -1195,7 +1449,12 @@ def main() -> None:
                     opponent_pool_max_buys.pop(anchor_count)
 
             final_update = start_update + args.updates
-            if args.save_every > 0 and (update % args.save_every == 0 or update == final_update):
+            reached_target = args.target_games > 0 and total_episodes >= args.target_games
+            if (
+                (args.save_every > 0 and update % args.save_every == 0)
+                or update == final_update
+                or reached_target
+            ):
                 save_checkpoint(
                     out_dir / f"ckpt_{update:04d}.pt",
                     policy,
@@ -1203,10 +1462,16 @@ def main() -> None:
                     actions=action_names,
                     items=item_names,
                     update=update,
-                    metadata={"seed": args.seed, "metrics": metrics},
+                    metadata={"seed": args.seed, "metrics": metrics, "total_episodes": total_episodes},
                     buy_mode="sequence",
                     max_buys=max_buys,
                 )
+            if reached_target:
+                print(
+                    f"已达到目标训练局数：{total_episodes}/{args.target_games} 局，停止训练",
+                    flush=True,
+                )
+                break
 
         save_checkpoint(
             out_dir / "latest.pt",
@@ -1214,13 +1479,18 @@ def main() -> None:
             feature_names=feature_names,
             actions=action_names,
             items=item_names,
-            update=start_update + args.updates,
-            metadata={"seed": args.seed, "anchors": args.anchors},
+            update=last_update,
+            metadata={
+                "seed": args.seed,
+                "anchors": args.anchors,
+                "total_episodes": total_episodes,
+                "target_games": args.target_games,
+            },
             buy_mode="sequence",
             max_buys=max_buys,
         )
         metrics_file.close()
-        print(f"训练完成：{out_dir}", flush=True)
+        print(f"训练完成：{out_dir}（更新至 u{last_update}，累计 {total_episodes} 局）", flush=True)
 
 
 if __name__ == "__main__":

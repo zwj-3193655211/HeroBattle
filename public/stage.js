@@ -655,6 +655,7 @@
         if (foe.hp <= 0) foe.dead = true;
         if (ev.outcome === 'counter') damageFloat(foe, ev.damage, ev.crit, 'reflect', '反击 -');
         else damageFloat(foe, ev.damage, ev.crit, 'hit');
+        if (ev.superEffective) floatOn(foe, '效果超群', '#ffe08a', 19, { delay: 0.08, dy: -24, rise: 30, serif: true });
         await wait(ev.crit ? 430 : 330);
       } else if (ev.outcome === 'fullBlock') {
         foe.shield = 1;
@@ -662,6 +663,7 @@
         arc(hp.x, hp.y, 40 * foe.s, face - 1.05, face + 1.05, '#f0d69a', 6 * foe.s, 0.34, { glow: true });
         burst(hp.x, hp.y, 12, ['#f0d69a', '#fff3c4', '#d8b26a'], { speed: [70, 190], r: [1.5, 3.5], life: [0.2, 0.45], grav: 80, add: true, ang: face, spread: 1.2 });
         floatOn(foe, '完全格挡', '#f0d69a', 17, { serif: true, dy: -8 });
+        if (ev.superEffective) floatOn(me, '效果超群', '#ffe08a', 18, { delay: 0.12, dy: -22, rise: 28, serif: true });
         shake = Math.max(shake, 4);
         await wait(280);
       } else if (ev.outcome === 'tie') {
@@ -670,6 +672,7 @@
         arc(hp.x, hp.y, 38 * foe.s, face - 0.95, face + 0.95, '#e5d6aa', 5 * foe.s, 0.34, { glow: true, double: true });
         burst(hp.x, hp.y, 10, ['#fff3c4', '#d8b26a', '#bcd4e6'], { speed: [55, 145], r: [1.5, 3], life: [0.22, 0.42], grav: 60, add: true, ang: face, spread: 0.9 });
         floatOn(foe, '势均力敌', '#fff0be', 17, { serif: true, dy: -8 });
+        if (ev.superEffective) floatOn(me, '效果超群', '#ffe08a', 18, { delay: 0.12, dy: -22, rise: 28, serif: true });
         shake = Math.max(shake, 2);
         await wait(330);
       } else {
@@ -705,6 +708,7 @@
         applyDamage(foe, eff);
         if (foe.hp <= 0) foe.dead = true;
         damageFloat(foe, eff, ev.crit, 'hit');
+        if (ev.superEffective) floatOn(foe, '效果超群', '#ffe08a', 19, { delay: 0.08, dy: -22, rise: 30, serif: true });
         shake = Math.max(shake, ev.crit ? 10 : 6);
         sfx(ev.crit ? 'crit' : 'hit');
         await wait(420);
@@ -745,6 +749,7 @@
         applyDamage(foe, ev.damage);
         if (foe.hp <= 0) foe.dead = true;
         damageFloat(foe, ev.damage, !!ev.crit, 'fire');
+        if (ev.superEffective) floatOn(foe, '效果超群', '#ffe08a', 19, { delay: 0.1, dy: -22, rise: 30, serif: true });
         await wait(330);
         return;
       }
@@ -765,6 +770,7 @@
         applyDamage(foe, ev.damage);
         if (foe.hp <= 0) foe.dead = true;
         damageFloat(foe, ev.damage, !!ev.crit, 'hit');
+        if (ev.superEffective) floatOn(foe, '效果超群', '#ffe08a', 19, { delay: 0.1, dy: -22, rise: 30, serif: true });
         await wait(330);
         return;
       }
@@ -807,6 +813,7 @@
         // 大号主数字
         floatOn(foe, '-' + ev.damage, '#ffd7a8', 34, { delay: 0.04, rise: 42, crit: true, weight: 900, life: 1.15 });
         if (ev.crit) floatOn(foe, '技能暴击', '#ffe08a', 18, { delay: 0.12, dy: -22, rise: 28, serif: true });
+        if (ev.superEffective) floatOn(foe, '效果超群', '#ffe08a', 19, { delay: 0.16, dy: -44, rise: 30, serif: true });
         await wait(520);
         return;
       }
@@ -828,6 +835,7 @@
         applyDamage(foe, ev.damage);
         if (foe.hp <= 0) foe.dead = true;
         damageFloat(foe, ev.damage, !!ev.crit, 'ice');
+        if (ev.superEffective) floatOn(foe, '效果超群', '#ffe08a', 19, { delay: 0.1, dy: -22, rise: 30, serif: true });
         await wait(400);
         return;
       }
@@ -857,6 +865,7 @@
           if (!ok()) return;
         }
         if (ev.crit) floatOn(foe, '技能暴击', '#ffe08a', 18, { delay: 0.08, dy: -24, rise: 28, serif: true });
+        if (ev.superEffective) floatOn(foe, '效果超群', '#ffe08a', 19, { delay: 0.24, dy: -44, rise: 30, serif: true });
         await wait(180);
         return;
       }
@@ -897,6 +906,7 @@
           floatOn(me, '+' + (ev.attack ?? 10) + ' 攻', '#f0d69a', 20, { dy: -6, rise: 28, serif: true });
         }
         floatOn(me, '+' + (ev.gold || 100) + ' 金', '#ffe08a', 19, { dy: 12, rise: 28, delay: 0.08, serif: true });
+        if (ev.superEffective) floatOn(me, '效果超群', '#ffe08a', 19, { delay: 0.16, dy: -24, rise: 30, serif: true });
         await wait(320);
       } else {
         sfx('fail');
@@ -917,6 +927,7 @@
         const healed = ev.value ?? 250;
         applyHeal(me, healed);
         floatOn(me, '+' + healed, '#a8f0cd', 25, { rise: 38 });
+        if (ev.superEffective) floatOn(me, '效果超群', '#ffe08a', 19, { delay: 0.1, dy: -22, rise: 30, serif: true });
         await wait(420);
       } else {
         sfx('fail');

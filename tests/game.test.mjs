@@ -413,22 +413,24 @@ test('刺客「致命」：攻击力 ×1.1（基础、装备、祈福都乘）',
   assert.equal(f.getAttack(), 154);
 });
 
-test('战士「铁壁」：格挡值 245 起，每次完全格挡 +5，上限 300', () => {
-  const w = createFighter(6, 0); // 战士 1300/70
+test('战士「铁壁」：格挡值 245 起，每次完全格挡 +10，最多 3 层（最高 275）', () => {
+  const w = createFighter(6, 0); // 战士 1300/80
   assert.equal(w.getBlockValue(), 245);
   const a = make('甲', 100000, 50); // 伤害 40~50，暴击最多 75，必定被 245 完全格挡
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 5; i++) {
     a.currentAction = 'attack';
     w.currentAction = 'block';
-    // 甲攻击：40/45 不暴击 → 完全格挡；战士反击：56/63 不暴击（0.8×70=56）
+    // 甲攻击：40 不暴击 → 完全格挡；战士反击：64 不暴击（0.8×80=64）
     const { lines } = resolveRoundDetailed(a, w, seqRng([0, 0.5, 0, 0.5]));
     if (i === 0) {
-      assert.ok(lines.some((l) => l.includes('铁壁') && l.includes('250')));
+      assert.ok(lines.some((l) => l.includes('铁壁') && l.includes('255')));
     }
   }
-  assert.equal(w.traitStacks, TRAIT_PARAMS.ironwall.maxStacks, '叠满 11 层');
-  assert.equal(w.getBlockValue(), 300, '格挡值封顶 300');
-  assert.ok(w.toView().trait.note.includes('300'));
+  assert.equal(TRAIT_PARAMS.ironwall.maxStacks, 3);
+  assert.equal(w.traitStacks, TRAIT_PARAMS.ironwall.maxStacks, '叠满 3 层');
+  assert.equal(w.getBlockValue(), 275, '格挡值封顶 275');
+  assert.ok(w.toView().trait.note.includes('275'));
+  assert.equal(w.toView().trait.max_stacks, 3);
 });
 
 test('圣骑士「守护」：每层固定减免 0.25，最多 4 层（1.25 → 1.0 免暴）', () => {
@@ -444,7 +446,7 @@ test('圣骑士「守护」：每层固定减免 0.25，最多 4 层（1.25 → 
   let r = hit();
   assert.equal(p.health, 1200 - 125);
   assert.equal(p.traitStacks, 1);
-  assert.equal(p.toView().trait.note, '庇佑待发：下一次普攻/反击必暴 · 免疫暴击');
+  assert.equal(p.toView().trait.note, '庇佑待发：下一次行动必定效果超群 · 免疫暴击');
   assert.equal(p.toView().trait.blessed, true);
   assert.ok(r.lines.some((l) => l.includes('×1.25') && l.includes('守护削弱')));
   assert.equal(r.events[0].crit, true);
@@ -469,7 +471,7 @@ test('圣骑士「守护」：每层固定减免 0.25，最多 4 层（1.25 → 
   assert.equal(r.events[0].damage, 100);
 });
 
-test('圣骑士「庇佑」：下一次普攻必定暴击并消耗，伤害技能不消耗庇佑', () => {
+test('圣骑士「庇佑」：下一次普攻必定「效果超群」×1.5，可与暴击叠加（×1.5 ×1.5）', () => {
   const p = make('圣', 1200, 80, '火球术', 'guard');
   const a = make('甲', 1200, 100);
 
@@ -478,22 +480,28 @@ test('圣骑士「庇佑」：下一次普攻必定暴击并消耗，伤害技�
   resolveRoundDetailed(a, p, seqRng([0.99, 0.05]));
   assert.equal(p.guardBlessed, true);
 
+  // 下一回合普攻不暴击（0.99）：64 × 1.5 = 96
   a.health = 1200;
   p.currentAction = 'attack';
   a.currentAction = 'pray';
   let r = resolveRoundDetailed(p, a, seqRng([0, 0.99]));
   assert.equal(p.guardBlessed, false, '普攻后消耗庇佑');
-  assert.equal(r.events[0].crit, true);
-  assert.equal(r.events[0].guaranteedCrit, true);
-  assert.equal(r.events[0].critMult, 1.5);
-  assert.equal(a.health, 1200 - 96, '80 攻取 64 伤害后按庇佑 ×1.5');
-  assert.ok(r.lines.some((line) => line.includes('庇佑必暴')));
+  assert.equal(r.events[0].crit, false);
+  assert.equal(r.events[0].superEffective, true);
+  assert.equal(a.health, 1200 - 96, '80 攻取 64 伤害后按效果超群 ×1.5');
+  assert.ok(r.lines.some((line) => line.includes('效果超群') && line.includes('×1.5')));
 
+  // 再次获得庇佑后普攻暴击（0.05）：64 × 1.5 × 1.5 = 144
   p.guardBlessed = true;
-  p.currentAction = 'skill';
-  a.currentAction = 'block';
-  resolveRoundDetailed(p, a);
-  assert.equal(p.guardBlessed, true, '伤害技能不会暴击，也不会消耗庇佑');
+  a.health = 1200;
+  p.currentAction = 'attack';
+  a.currentAction = 'pray';
+  r = resolveRoundDetailed(p, a, seqRng([0, 0.05]));
+  assert.equal(p.guardBlessed, false);
+  assert.equal(r.events[0].crit, true);
+  assert.equal(r.events[0].superEffective, true);
+  assert.equal(a.health, 1200 - 144, '64 × 1.5（暴击）× 1.5（效果超群）= 144');
+  assert.ok(r.lines.some((line) => line.includes('暴击') && line.includes('效果超群')));
 });
 
 test('圣骑士「庇佑」：同回合新获得的庇佑不强化已经选定的攻击，可强化格挡反击', () => {
@@ -506,18 +514,121 @@ test('圣骑士「庇佑」：同回合新获得的庇佑不强化已经选定�
   let r = resolveRoundDetailed(a, p, seqRng([0, 0.05, 0, 0.99]));
   assert.equal(r.events[0].crit, true);
   assert.equal(r.events[1].crit, false, '同回合刚获得的庇佑不能倒过来强化本次攻击');
+  assert.equal(r.events[1].superEffective, undefined, '同回合新获得的庇佑不强化已选攻击');
+  assert.equal(a.health, 1200 - 64, '圣骑士本次攻击只是普通伤害 64');
   assert.equal(p.guardBlessed, true, '庇佑保留到后续回合');
 
-  // 下一回合选择格挡并反击，庇佑作用于反击。
+  // 下一回合选择格挡并反击，庇佑作用于反击：64 × 1.5 = 96
   p.currentAction = 'block';
   a.currentAction = 'attack';
   a.health = 1200;
-  r = resolveRoundDetailed(p, a, seqRng([0, 0.99, 0]));
+  r = resolveRoundDetailed(p, a, seqRng([0, 0.99, 0, 0.99]));
   const counter = r.events.find((event) => event.outcome === 'counter');
-  assert.equal(counter.crit, true);
-  assert.equal(counter.guaranteedCrit, true);
-  assert.equal(a.health, 1200 - 96);
+  assert.equal(counter.crit, false);
+  assert.equal(counter.superEffective, true);
+  assert.equal(a.health, 1200 - 96, '格挡反击 64 × 1.5 = 96');
   assert.equal(p.guardBlessed, false);
+});
+
+test('圣骑士「庇佑」：伤害技能、治疗技能、恢复、祈福都必定「效果超群」并消耗', () => {
+  // 伤害技能：火球术 160 × 1.5 = 240
+  let p = make('圣', 1200, 85, '火球术', 'guard');
+  let a = make('甲', 1200, 100);
+  p.guardBlessed = true;
+  p.currentAction = 'skill';
+  a.currentAction = 'block';
+  let r = resolveRoundDetailed(p, a, seqRng([]));
+  assert.equal(p.guardBlessed, false, '伤害技能消耗庇佑');
+  assert.equal(r.events[0].superEffective, true);
+  assert.equal(r.events[0].damage, 240, '160 × 1.5 = 240');
+  assert.equal(a.health, 1200 - 240);
+  assert.ok(r.lines.some((l) => l.includes('效果超群')));
+
+  // 治疗技能：沐浴神光 220 × 1.5 = 330
+  p = make('圣', 1200, 85, '沐浴神光', 'guard');
+  p.health = 600;
+  p.guardBlessed = true;
+  p.currentAction = 'skill';
+  a = make('甲', 1200, 100);
+  a.currentAction = 'block';
+  r = resolveRoundDetailed(p, a, seqRng([]));
+  assert.equal(p.guardBlessed, false, '治疗技能消耗庇佑');
+  assert.equal(r.events[0].superEffective, true);
+  assert.equal(r.events[0].heal, 330);
+  assert.equal(p.health, 600 + 330);
+
+  // 恢复：250 × 1.5 = 375
+  p = make('圣', 1200, 85, '火球术', 'guard');
+  p.health = 500;
+  p.guardBlessed = true;
+  p.currentAction = 'heal';
+  a = make('甲', 1200, 100);
+  a.currentAction = 'block';
+  r = resolveRoundDetailed(p, a, seqRng([]));
+  assert.equal(p.guardBlessed, false, '恢复消耗庇佑');
+  assert.equal(r.events[0].superEffective, true);
+  assert.equal(r.events[0].value, 375);
+  assert.equal(p.health, 500 + 375);
+
+  // 祈福（攻击分支）：金币 +150、攻击 +15
+  p = make('圣', 1200, 85, '火球术', 'guard');
+  p.guardBlessed = true;
+  p.currentAction = 'pray';
+  a = make('甲', 1200, 100);
+  a.currentAction = 'block';
+  r = resolveRoundDetailed(p, a, seqRng([0.1]));
+  assert.equal(p.guardBlessed, false, '祈福消耗庇佑');
+  assert.equal(p.gold, 1000 + 150);
+  assert.equal(p.attackPower, 85 + 15);
+  assert.equal(r.events[0].superEffective, true);
+  assert.equal(r.events[0].gold, 150);
+  assert.ok(r.lines.some((l) => l.includes('金币 +150') && l.includes('攻击 +15') && l.includes('效果超群')));
+
+  // 祈福（生命分支）：金币 +150、生命 +225
+  p = make('圣', 1200, 85, '火球术', 'guard');
+  p.health = 700;
+  p.guardBlessed = true;
+  p.currentAction = 'pray';
+  a = make('甲', 1200, 100);
+  a.currentAction = 'block';
+  r = resolveRoundDetailed(p, a, seqRng([0.9]));
+  assert.equal(p.guardBlessed, false);
+  assert.equal(p.gold, 1000 + 150);
+  assert.equal(p.health, 700 + 225);
+  assert.equal(r.events[0].superEffective, true);
+  assert.equal(r.events[0].health, 225);
+  assert.ok(r.lines.some((l) => l.includes('金币 +150') && l.includes('生命 +225') && l.includes('效果超群')));
+});
+
+test('圣骑士「庇佑」：被打断的恢复不消耗庇佑，未消耗的庇佑保留到之后的行动', () => {
+  const p = make('圣', 1200, 85, '火球术', 'guard');
+  const a = make('甲', 1200, 100);
+  p.guardBlessed = true;
+  p.currentAction = 'heal';
+  a.currentAction = 'attack';
+  // 甲先命中（不暴击，80 伤害）→ 恢复被打断
+  let r = resolveRoundDetailed(a, p, seqRng([0, 0.99, 0, 0.99]));
+  assert.equal(r.events.find((e) => e.type === 'heal').success, false);
+  assert.equal(p.guardBlessed, true, '被打断的恢复不消耗庇佑');
+
+  // 下一回合：对手攻击威力高于格挡值，格挡被击穿且没有格挡反击 → 庇佑继续保留
+  const strong = make('强', 1200, 300);
+  p.currentAction = 'block';
+  strong.currentAction = 'attack';
+  r = resolveRoundDetailed(p, strong, seqRng([0.5, 0.99]));
+  assert.ok(r.events.some((e) => e.outcome === 'pierce'));
+  assert.ok(!r.events.some((e) => e.outcome === 'counter'));
+  assert.equal(p.guardBlessed, true, '没有触发反击就没有消耗庇佑');
+
+  // 再下一回合攻击：庇佑仍生效，85 攻取 68 伤害 × 1.5 = 102
+  strong.health = 1200;
+  p.currentAction = 'attack';
+  strong.currentAction = 'pray';
+  r = resolveRoundDetailed(p, strong, seqRng([0, 0.99]));
+  assert.equal(p.guardBlessed, false);
+  assert.equal(r.events[0].superEffective, true);
+  assert.equal(r.events[0].damage, 102);
+  assert.equal(strong.health, 1200 - 102);
 });
 
 test('圣骑士「守护」面对满层狂战士：2.3 − 1.0 = 1.3，而不是降到 1.0', () => {
@@ -603,10 +714,10 @@ test('游侠「穿隙」：对手选择格挡即触发，造成溢出 + 穿透�
   const wallRound = resolveRoundDetailed(rg2, wall, seqRng([0, 0.5, 0, 0.5]));
   assert.equal(wall.health, 1300 - 16);
   assert.equal(wall.traitStacks, 1, '完全格挡触发铁壁成长');
-  assert.equal(wall.getBlockValue(), 250);
-  assert.equal(rg2.health, 1000 - 59, '战士格挡反击造成 70×80%=56，铁壁 1 层再 ×1.05 = 59');
+  assert.equal(wall.getBlockValue(), 255);
+  assert.equal(rg2.health, 1000 - 64, '战士格挡反击造成 70×80%=56，铁壁 1 层再 ×1.15 = 64');
   assert.equal(rg2.traitStacks, 1, '游侠在被完全格挡时也叠穿隙');
-  assert.ok(wallRound.lines.some((l) => l.includes('铁壁') && l.includes('250')));
+  assert.ok(wallRound.lines.some((l) => l.includes('铁壁') && l.includes('255')));
 
   // 威力击穿铁壁时触发穿隙，但不算是完全格挡：铁壁不叠层也不反击
   const strong = make('游', 1000, 320, '火球术', 'graze');
@@ -1063,27 +1174,38 @@ test('基础暴击率 30%：普攻暴击判定边界', () => {
   assert.equal(b.health, 1200 - 90);
 });
 
-test('战士「铁壁」：每层使自己的格挡反击伤害 +5%', () => {
+test('战士「铁壁」：每层使自己的格挡反击伤害 +15%，最多 3 层', () => {
   const wall = make('战', 1300, 80, '火球术', 'ironwall');
   const a = make('甲', 1200, 100);
   a.currentAction = 'attack';
   wall.currentAction = 'block';
-  // 甲 100 攻：80 < 245 完全格挡；铁壁先 +1 层（1 层 → 反击伤害 +5%）
-  // 战士反击：ceil(80×80%)=64 → 64 × 1.05 = 67
+  // 甲 100 攻：80 < 245 完全格挡；铁壁先 +1 层（1 层 → 反击伤害 +15%）
+  // 战士反击：ceil(80×80%)=64 → 64 × 1.15 = 73.6 → 74
   const r = resolveRoundDetailed(a, wall, seqRng([0, 0.5, 0, 0.5]));
   assert.equal(wall.traitStacks, 1, '完全格挡触发铁壁成长');
-  assert.equal(a.health, 1200 - 67, '格挡反击 64 × 1.05 = 67');
-  assert.ok(r.lines.some((l) => l.includes('铁壁 1 层') && l.includes('反击伤害 +5%')));
+  assert.equal(a.health, 1200 - 74, '格挡反击 64 × 1.15 = 74');
+  assert.ok(r.lines.some((l) => l.includes('铁壁 1 层') && l.includes('反击伤害 +15%')));
 
-  // 已有 4 层再被完全格挡 → 5 层 → 反击伤害 +25%：64 × 1.25 = 80
+  // 已有 2 层再被完全格挡 → 3 层（满层）→ 反击伤害 +45%：64 × 1.45 = 92.8 → 93
   const wall2 = make('战', 1300, 80, '火球术', 'ironwall');
-  wall2.traitStacks = 4;
+  wall2.traitStacks = 2;
   const b = make('乙', 1200, 100);
   b.currentAction = 'attack';
   wall2.currentAction = 'block';
-  resolveRoundDetailed(b, wall2, seqRng([0, 0.5, 0, 0.5]));
-  assert.equal(wall2.traitStacks, 5);
-  assert.equal(b.health, 1200 - 80, '格挡反击 64 × 1.25 = 80');
+  const r2 = resolveRoundDetailed(b, wall2, seqRng([0, 0.5, 0, 0.5]));
+  assert.equal(wall2.traitStacks, 3);
+  assert.equal(b.health, 1200 - 93, '格挡反击 64 × 1.45 = 93');
+  assert.ok(r2.lines.some((l) => l.includes('铁壁 3 层') && l.includes('反击伤害 +45%')));
+
+  // 满 3 层后不再叠层，格挡值维持 275，反击仍按 3 层 +45% 结算
+  const c = make('丙', 1200, 100);
+  c.currentAction = 'attack';
+  wall2.currentAction = 'block';
+  const r3 = resolveRoundDetailed(c, wall2, seqRng([0, 0.5, 0, 0.5]));
+  assert.equal(wall2.traitStacks, 3, '达到 3 层上限后不再增加');
+  assert.equal(wall2.getBlockValue(), 275);
+  assert.equal(c.health, 1200 - 93);
+  assert.ok(r3.lines.some((l) => l.includes('铁壁 3 层') && l.includes('反击伤害 +45%')));
 });
 
 test('圣骑士「守护」：完全格挡成功且敌方攻击触发暴击判定时同样叠加守护', () => {

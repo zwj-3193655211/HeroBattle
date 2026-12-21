@@ -1,6 +1,6 @@
 # HeroBattle 交接文档
 
-> 更新日期：2026-12-18
+> 更新日期：2026-12-21
 > 项目目录：`D:\HeroBattle`（Git 分支 `main`，远端 `origin` = https://github.com/zwj-3193655211/HeroBattle）
 > 本文档面向接手本项目的下一位 Agent / 开发者，记录进度、已冻结的规则数值、代码地图、验证方式与下一步计划。
 
@@ -8,12 +8,12 @@
 
 ## 0. 一句话现状
 
-- **平衡性重构已完成并验证通过**：普攻区间、暴击 1.5、成长型英雄特性、格挡成功改为格挡者打出一记普攻、技能/装备新数值、30 回合按「当前生命 / 初始生命」判定；游戏无生命上限、治疗不封顶。12-18 最新规则以 `HANDOFF_AI_TRAINING_LATEST.md` 和 `game.mjs` 为准：穿隙初始 20% 穿透，在对手选择格挡时触发（包括完全格挡与势均力敌，未格挡不触发），每次 +3 个百分点且攻击 +3，最多 6 层；狂怒每层暴击率 +2%、倍率 +0.08（满层 60% / 3.1×）。
+- **平衡性重构已完成并验证通过**：普攻区间、暴击 30% / 倍率 1.5、成长型英雄特性、格挡成功改为格挡者打出一记普攻、技能/装备新数值、技能冷却上限 5 回合、30 回合按「当前生命 / 初始生命」判定；游戏无生命上限、治疗不封顶。2026-12-21 最新规则以 `HANDOFF_AI_TRAINING_LATEST.md` 顶部与 `game.mjs` 为准：铁壁每层 +10 格挡值 / +15% 格挡反击伤害、最多 3 层（245→275）；圣骑士「庇佑」使下一次行动必定「效果超群」（×1.5，攻击可与暴击叠加 ×1.5×1.5）；穿隙初始 20% 穿透、对手格挡即触发、每次 +3pp 且攻击 +3、最多 6 层；法师技能暴击 20% + 每层 4%，治疗暴击与庇佑同称「效果超群」；狂怒每层暴击率 +2%、倍率 +0.04（满层 70% / 2.3×）。
 - **无界面训练环境 `sim/hb-env.mjs` 已完成**（复用 `game.mjs`、双座位同时选动作同时结算、支持 JSON 行 worker 批量调用），并有自动化测试。
-- **统一人机对战与真人素材闭环已完成**：页面只保留单个「人机对战」入口，不再显示简单/一般/困难/研究档。服务端每次开局和重赛都从 `easy / normal / hard / research / counter` 内部权重池均匀随机选择，对局进行中不公开型号；结束后历史记录通过 `aiModel` 保存并显示本局真实模型型号。所有统一人机对局都会采集真人行动、购买、观测与终局素材。
+- **统一人机对战与真人素材闭环已完成**：页面只保留单个「人机对战」入口，不再显示简单/一般/困难/研究档。服务端每次开局和重赛都从 `sim/weights/pool/manifest.json` 的当前随机池（4 个通用模型 + 7 个英雄专精 + 内置 `berserker-rule`，共 12 个策略；一键训练纳池按同系列迭代替换成员）均匀抽取，对局进行中不公开型号；结束后历史记录通过 `aiModel` 保存并显示本局真实模型型号。所有统一人机对局都会采集真人行动、购买、观测与终局素材。
 - **反打教师与新候选已接入训练**：`sim/scripted_counter.py` 实现“前段格挡/技能、后段祈福买装”的规则教师；`sim/human_data.py` 校正并加载旧真人记录。反打路线最佳点 `ppo-equipment-v27-counter-refine/ckpt_1120.pt` 已导出为 `sim/weights/counter.json`，但 PPO 最终仍偏向前期买甲，未保留完整反打路线，仅作为隐藏研究对手。
-- **当前 Node 测试 66/66 通过，Python 单测 35/35 通过**；统一入口、随机内部模型、进行中身份隐藏、历史型号记录与旧记录回填、完整真人素材采集、反打教师、真人数据校正及 JS/Python 推理对拍均有自动化覆盖。
-- **所有改动尚未提交 Git**（含之前“水墨→像素”文案修改），工作区状态见第 2 节。
+- **当前 Node 测试 100/100 通过，Python 单测 95/95 通过**（`node --test` / `python -m pytest -q`）；统一入口、随机内部模型、进行中身份隐藏、历史型号记录与旧记录回填、完整真人素材采集、反打教师、真人数据校正、训练环境对拍及一键训练/动作强化均有自动化覆盖。
+- **提交状态**：截至 2026-12-21 的改动（一键训练脚本、动作强化、铁壁/庇佑规则调整、购买统计、纳池改为同系列迭代替换、随机池恢复与文档整理）已提交并推送到 `main`；`.workbuddy/`、`.pytest_cache/`、`__pycache__/`、`sim/runs/`、`data/` 已忽略，不随仓库提交。
 
 ---
 
@@ -22,8 +22,8 @@
 - 技术栈：Node.js 纯内置模块（零第三方依赖），浏览器端原生 JS + Canvas 2D；手机免 Python。
 - 当前 Node：`v23.9.0`（要求 `>=18`）。
 - 启动服务：`cd D:\HeroBattle; node server.mjs`（默认端口 8000，自动拉起 cpolar 穿透）；测试用 `node server.mjs --port 8127 --no-tunnel`。
-- 运行测试：`cd D:\HeroBattle; node --test`（当前 **58/58 通过**，约 2 秒）；Python 训练端 `python -m unittest discover -s tests -p 'test_*.py'` 当前 **21/21 通过**。
-- 最近一次提交：`48cb5cb feat: 像素角色建模与战斗舞台，新增历史战绩、复盘与排行榜`。
+- 运行测试：`cd D:\HeroBattle; node --test`（当前 **100/100 通过**，约 3 秒）；Python 训练端 `& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q`（当前 **95/95 通过**，约 20 秒）。
+- 最近一次提交：见 `git log -1`（2026-12-21：一键训练脚本 / 动作强化、铁壁与守护庇佑规则调整、购买统计口径、文档整理与随机池纳新）。
 - **Python 训练虚拟环境（用户已拍板）**：复用 `D:\mycuda\envs\mycuda\python.exe`（只用于离线训练/评估/导出，游戏运行不依赖 Python）
   - Python 3.10.19，`torch 2.11.0+cu128`，`torch.cuda.is_available() == True`（RTX 5060 Laptop 8GB），`numpy 2.2.6`。
   - 用户选择“零下载复用”，**不要往这个环境里装新包/改它**；训练脚本直接指向它的 `python.exe`。
@@ -53,31 +53,12 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 
 ## 2. Git 状态（重要）
 
-相对 `48cb5cb` 的未提交改动：
-
-```
- M .gitignore
- M README.md
- M game.mjs
- M public/app.js
- M public/index.html
- M public/stage.js
- M public/style.css
- M server.mjs
- M tests/game.test.mjs
- M tests/server.test.mjs
-?? HANDOFF.md
-?? ai.mjs
-?? sim/                    (hb-env.mjs、bridge.py、ppo_model.py、train_ppo.py、eval.py、export_weights.py、weights/*.json)
-?? tests/ai.test.mjs
-?? tests/ai-server.test.mjs
-?? tests/hb-env.test.mjs
-```
-
-- 其中 `README.md / game.mjs / tests/game.test.mjs / tests/server.test.mjs` 里还包含上一轮“水墨→像素舞台”文案替换的未提交修改。
-- `sim/runs/` 是本地训练轨迹/checkpoint（已忽略）；运行时权重 `sim/weights/{easy,normal,hard}.json` 未忽略，需要随项目保留。
+- 2026-12-21 已完成提交并推送 `main`，工作区应保持干净；`git status` 只应看到被忽略的本地目录。
+- `.gitignore` 已忽略：`node_modules/`、`data/`、`*.log`、`__pycache__/`、`*.pyc`、`.pytest_cache/`、`.workbuddy/`、`sim/runs/`、`sim/weights/*.pt`、`tools/cpolar/`。
+- `sim/runs/` 是本地训练轨迹/checkpoint 与一键训练产物（已忽略）；运行时权重 `sim/weights/*.json` 与 `sim/weights/pool/*.json`（含 `_retired/`）**未忽略且必须随项目保留**，否则人机会退化为随机策略。
+- `.workbuddy/memory/` 是本地工作区记忆（项目日志），按工具约定保留在磁盘但不随仓库提交。
 - **用户偏好：不要擅自 commit / push，需要用户明确要求才提交/推送。**
-- 仓库当前没有 `HANDOFF.md` 以外的额外文档目录；`README.md` 面向玩家与部署，`HANDOFF.md` 面向开发者交接。
+- 文档分工：`README.md` 面向玩家与部署，`HANDOFF.md` 面向开发者交接，`docs/QUICK_TRAIN.md` 面向一键训练使用者，`HANDOFF_AI_TRAINING_LATEST.md` 记录最新训练与规则变更，`RETRO_RL_PRACTICE.md` 是方法论复盘，`HANDOFF_SCRATCH_TRAINING.md` 是早期实验轨迹。
 - 行尾提醒：仓库文件为 LF，Git 提示 next touch 会按 autocrlf 转 CRLF，保持现有约定即可。
 
 ---
@@ -90,10 +71,11 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 |---|---|
 | 行动 | `attack` 攻击 / `skill` 技能 / `pray` 祈福 / `heal` 恢复 / `block` 格挡；双方同时秘密选择，一起结算 |
 | 普攻区间 | `randInt(ceil(0.8 × 攻击力), 攻击力)` |
-| 暴击 | 20% 概率，倍率 **1.5×**（技能不暴击） |
-| 技能 | 固定伤害/治疗，**不吃装备加成**；技能伤害无视格挡；冷却 = 基础冷却 + 已使用次数，每回合末 -1 |
-| 祈福 | 金币 +100，并 50% 概率攻击 +10（累加到 `attackPower` 原始值）/ 50% 概率当前生命 +150；被普攻或伤害技能打断，纯治疗技能不打断 |
-| 恢复 | 回复 250 生命（受治疗加成），被普攻或伤害技能打断，纯治疗技能不打断 |
+| 暴击 | 30% 概率，倍率 **1.5×**；法师技能另有技能暴击判定（基础 20%，每层奥术专注 +4%，最高 44%） |
+| 技能 | 固定伤害/治疗，**不吃装备加成**；技能伤害无视格挡；冷却 = 基础冷却 + 已使用次数，每回合末 -1，上限 **5 回合** |
+| 祈福 | 金币 +100，并 50% 概率攻击 +10（累加到 `attackPower` 原始值）/ 50% 概率当前生命 +150；被普攻或伤害技能打断，纯治疗技能不打断；「效果超群」时收益 ×1.5（金币 +150、攻击 +15 或生命 +225） |
+| 恢复 | 回复 250 生命（受治疗加成），被普攻或伤害技能打断，纯治疗技能不打断；「效果超群」时回复 375 |
+| 效果超群 | 收益 ×1.5（`SUPER_EFFECTIVE_MULT = 1.5`）：法师治疗技能暴击、或圣骑士「庇佑」强化下一次行动时触发；攻击/反击/伤害技能可与暴击叠加（×1.5×1.5） |
 | 治疗 | **没有生命上限，不封顶**；恢复、技能治疗、祈福与装备加血都直接增加当前生命 |
 | 格挡 | 基础格挡值 225（战士「铁壁」更高）；普攻伤害 `< 格挡值` → 完全格挡，**格挡者立刻打出一记普攻（格挡反击）**，不再反伤；伤害 `=` 格挡值 → 势均力敌，实际伤害 0 且不反击；伤害 `>` 格挡值 → 被攻击方只承受超出部分，不反击 |
 | 格挡反击 | 按格挡者自身攻击力计算 80%–100%、可暴击、受其特性影响；反击本身不能再被格挡 |
@@ -105,17 +87,17 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 
 | 下标 | 英雄 | 血 / 攻 | 特性 | 成长规则 |
 |---|---|---|---|---|
-| 0 | 圣骑士 | 1200 / 85 | 守护 `guard` | 第 k 次受到暴击时暴击倍率 = `max(1.0, 攻击者当前暴击倍率 − 0.25×k)`，最多 4 层（累计减免 0.25/0.50/0.75/1.00）；同时获得「庇佑」，使下一次普攻或格挡反击必定暴击（伤害技能不暴击也不消耗）；完全格挡成功且敌方攻击触发暴击判定时同样叠加守护并获得庇佑 |
+| 0 | 圣骑士 | 1200 / 85 | 守护 `guard` | 第 k 次受到暴击时暴击倍率 = `max(1.0, 攻击者当前暴击倍率 − 0.25×k)`，最多 4 层（累计减免 0.25/0.50/0.75/1.00）；同时获得「庇佑」，使下一次行动必定「效果超群」（收益 ×1.5，对普攻/格挡反击、伤害或治疗技能、恢复、祈福都生效；被打断的祈福/恢复不消耗；普攻/反击/伤害技能的效果超群可与暴击叠加 ×1.5×1.5）；完全格挡成功且敌方攻击触发暴击判定时同样叠加守护并获得庇佑 |
 | 1 | 游侠 | 1000 / 100 | 穿隙 `graze` | 初始穿透 20%；对手选择格挡时触发（包括完全格挡与势均力敌，未格挡不触发）：本次伤害 = `溢出 + round(被格挡部分 × 触发前穿透率)`；随后穿透 +3 个百分点、原始攻击力 +3，最多 6 层（穿透 38%，累计攻击 +18），满层后不再增长。格挡本身的完全格挡反击/势均力敌不反击/击穿不反击边界保持不变 |
 | 2 | 法师 | 900 / 120 | 奥术专注 `arcane` | 每释放一次技能，后续技能效果（伤害与技能治疗）永久 +5%，最多 6 层（+30%）；本次施法先按已有层数加成再叠层；不增幅通用「恢复」；技能另有暴击判定：基础 20% + 每层 4%（最高 44%），伤害技能暴击 ×1.5（会被守护削减）并可触发守护，治疗技能暴击称「效果超群」×1.5 且不触发守护 |
 | 3 | 狂战士 | 1100 / 90 | 狂怒 `frenzy` | 每累计损失初始生命的 10%：暴击率 +2%、暴击倍率 +0.04（`floor(healthLost / initialHealth × 10)`，上限 20 层）；受伤累计、回血与加装不掉层，累计损失超过 100% 仍可继续叠层。累计 100% 为 10 层（50% / 1.9×），200% 为 20 层（70% / 2.3×） |
 | 4 | 牧师 | 1050 / 95 | 圣疗 `grace` | 每次成功治疗（通用恢复/沐浴神光），后续治疗永久 +8%，最多 5 层（+40%）；被打断不叠层 |
 | 5 | 刺客 | 950 / 120 | 致命 `deadly` | 攻击力 ×1.1（基础 + 装备 + 祈福之和再乘，四舍五入）；裸装 132 |
-| 6 | 战士 | 1300 / 80 | 铁壁 `ironwall` | 格挡值 245 起（225+20），仅在攻击威力严格低于格挡值（**完全格挡**）时 +5，上限 300（11 层）；每层使自己的格挡反击伤害 +5%（满层 +55%）；势均力敌或被击穿不叠层、不反击 |
+| 6 | 战士 | 1300 / 80 | 铁壁 `ironwall` | 格挡值 245 起（225+20），仅在攻击威力严格低于格挡值（**完全格挡**）时 +1 层、每层 +10 格挡值，最多 3 层（最高 275）；每层使自己的格挡反击伤害 +15%（满层 +45%）；势均力敌或被击穿不叠层、不反击 |
 
 补充：
 - `Fighter.getAttack()` 计算实际攻击力；`attackPower` 字段保留为未计特性修正的原始值。
-- `Fighter.toView()` 暴露 `initial_health`、`health_lost` 与 `trait: { id, name, desc, stacks, max_stacks, note }`（`note` 供前端直接展示，如 `格挡 250`、`受暴击降为1.25`、`免疫暴击`、`穿透 23% · 攻击 +3`、`技能 +15%`、`治疗 +16%`、`暴击 40% ×2.3`、`攻击 ×1.1`）。
+- `Fighter.toView()` 暴露 `initial_health`、`health_lost` 与 `trait: { id, name, desc, stacks, max_stacks, note }`（`note` 供前端直接展示，如 `格挡 255`、`受暴击降为1.25`、`免疫暴击`、`穿透 23% · 攻击 +3`、`技能 +15%`、`治疗 +16%`、`暴击 40% ×2.3`、`攻击 ×1.1`）。
 - 特性层数统一存于 `Fighter.traitStacks`（狂怒例外：按 `Fighter.healthLost / initialHealth` 计算层数，不存字段；所有扣血通过 `applyDamage` 累加 `healthLost`，回血与购买装备不会减少该值）。
 
 ### 3.3 技能最终数值（`SKILL_LIST`）
@@ -162,12 +144,12 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 - **坑**：脚本文件必须存成 **UTF-8 with BOM**，否则 PowerShell 5.1 按 ANSI 读中文会花屏并报「字符串缺少终止符」。
 - 其它项目的进程（Tabbit、hermes、MCP 等）不受影响，已实测。
 
-### `game.mjs`（核心规则，约 470 行）
-- 导出常量：`MAX_ROUNDS=30`、`START_GOLD=1000`、`ACTIONS`、`BASE_BLOCK=225`、`CRIT_CHANCE=0.3`、`CRIT_MULT=1.5`、`ATTACK_MIN_RATE=0.8`、`HEAL_ACTION=250`、`SKILL_COOLDOWN_CAP=5`、`TRAIT_PARAMS`、`HERO_TRAITS`、`HERO_POOL`（含 `trait_name/trait_desc`）、`SKILL_LIST`、`EQUIPMENT_POOL`、`ACTION_LABEL`、`RULES_TEXT`。
+### `game.mjs`（核心规则）
+- 导出常量：`MAX_ROUNDS=30`、`START_GOLD=1000`、`ACTIONS`、`BASE_BLOCK=225`、`CRIT_CHANCE=0.3`、`CRIT_MULT=1.5`、`SUPER_EFFECTIVE_MULT=1.5`、`ATTACK_MIN_RATE=0.8`、`HEAL_ACTION=250`、`SKILL_COOLDOWN_CAP=5`、`TRAIT_PARAMS`、`HERO_TRAITS`、`HERO_POOL`（含 `trait_name/trait_desc`）、`SKILL_LIST`、`EQUIPMENT_POOL`、`ACTION_LABEL`、`RULES_TEXT`。
 - `Fighter`：`getAttack()` / `getBlockValue()` / `getFrenzyLayers()` / `getCritProfile()` / `getArcaneBonus()` / `getSkillCritChance()` / `getGraceBonus()` / `traitView()` / `toView()` / `buy(index)`（不限购）。
-- 内部函数：`rollBasicAttack()`（含守护暴击减免计算）、`rollSkillAttack()`（法师技能暴击判定）、`critNoteOf()`、`addGuardStack()`、`addGrazeStack()`、`healAmount()`、`applyHeal()`。
+- 内部函数：`hasBlessing()` / `consumeBlessing()`（圣骑士庇佑的可用判定与消耗）、`rollBasicAttack()`（含守护暴击减免计算与庇佑效果超群）、`rollSkillAttack()`（法师技能暴击判定与庇佑效果超群）、`critNoteOf()`、`superNoteOf()`、`addGuardStack()`、`guardAttackEventFields()`、`addGrazeStack()`、`healAmount()`、`applyHeal()`。
 - `resolveRoundDetailed(a, b, rng)`：保持旧签名；内部 `counterAttack()` 处理格挡反击。
-  - 事件 `outcome` 取值：`hit` / `fullBlock` / `counter` / `pierce` / `graze`；`fullBlock` 事件带 `block`，**不再有 `reflect` 字段**；`pierce`/`graze` 带 `block` 与 `effective`。
+  - 事件 `outcome` 取值：`hit` / `fullBlock` / `counter` / `pierce` / `graze`；`fullBlock` 事件带 `block`，**不再有 `reflect` 字段**；`pierce`/`graze` 带 `block` 与 `effective`；触发效果超群（庇佑/法师治疗暴击）的事件带 `superEffective: true`，旧的 `guaranteedCrit` 字段已删除。
   - 事件顺序示例（甲攻击、乙格挡且完全格挡）：`attack(fullBlock)` → `attack(counter)` → `block`。
 - `judgeRound(a, b, round)`：30 回合按 `health / initialHealth` 比较（epsilon 1e-9），reason 文案含“血量比例”。
 - 导出 `resolveRound(a,b,rng)` 旧文本接口不变。
@@ -242,17 +224,18 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 
 ---
 
-## 6. 验证记录（2026-12-18）
+## 6. 验证记录（2026-12-21 更新）
 
-- `cd D:\HeroBattle; node --test` → **58 tests / 58 pass / 0 fail**。
-- `D:\mycuda\envs\mycuda\python.exe -m unittest discover -s tests -p 'test_*.py'` → **21 tests / 21 pass**。
-- 自动化覆盖：
-  - `tests/game.test.mjs` / `tests/server.test.mjs` / `tests/history.test.mjs`：规则数值、守护四层减免与倍率（1.25 → 1.0 免暴）、完整双人联机流程、存档与 SSE 全部通过。
-  - `tests/hb-env.test.mjs`：固定 seed 复现、双座位同时结算、非法动作原子拒绝、worker 单局/批量命令，以及新增 `meta` 命令的特征/动作/装备元数据断言。
-  - `tests/ai.test.mjs`：五份内部权重与顺序校验、统一入口随机抽签、39 维前向输出、Python checkpoint 与 JS 在同一局面的 logits 对拍、冷却与购买掩码、权重缺失时的合法随机降级。
-  - `tests/ai-server.test.mjs`：统一人机建房、忽略客户端旧难度参数、对局进行中隐藏型号、结束后历史记录真实 `aiModel`、旧记录从真人素材回填、每次开局及重赛随机分配内部模型、整局至结算、立即重赛、素材采集和离开销毁房间。
-  - `tests/test_counter_and_human.py`：反打规则教师的阶段行为与购买优先级、真人素材加载、旧规则特征校正、权重与跳过统计。
-- 旧三档阶段的历史固定种子 2000 局评估仍保留在下方记录中：简单权重 **65.65%**、一般权重 **86.45%**、困难权重 **96.05%**。这些数字只描述旧内部权重，不再是当前可选档位或当前规则下的结论。
+- `cd D:\HeroBattle; node --test` → **100 tests / 100 pass / 0 fail**。
+- `& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q` → **95 passed**。
+- 自动化覆盖（最新）：
+  - `tests/game.test.mjs` / `tests/server.test.mjs` / `tests/history.test.mjs`：规则数值（铁壁 3 层 +10/+15%、守护 4 层减免、庇佑效果超群与暴击叠加、穿隙、狂怒、圣疗、奥术专注、技能冷却上限）、完整双人联机流程、存档与 SSE。
+  - `tests/hb-env.test.mjs`：固定 seed 复现、双座位同时结算、非法动作原子拒绝、worker 单局/批量命令、`meta` 元数据断言。
+  - `tests/ai.test.mjs`：随机池 manifest 抽取、特征/动作/装备顺序校验、Python checkpoint 与 JS 在 96 维局面下的 logits 对拍、冷却与购买掩码、权重缺失时的合法随机降级。
+  - `tests/ai-server.test.mjs`：统一人机建房、忽略客户端旧难度参数、对局进行中隐藏型号、结束后历史记录真实 `aiModel`、旧记录从真人素材回填、每次开局及重赛随机分配内部模型、整局至结算、素材采集和离开销毁房间。
+  - `tests/test_action_shaping.py` / `tests/test_quick_train.py` / `tests/test_train_ppo.py`：动作奖励与动作预期规格解析、交互菜单、一键训练命令与纳池改名、购买统计口径（件/总局数 + 频次换算）、锚点英雄落位。
+  - `tests/test_counter_and_human.py` 等：反打规则教师、真人素材加载、旧规则特征校正、权重与跳过统计。
+- 以下 12-18 历史验证数字仅作旧三档阶段记录：简单权重 65.65%、一般权重 86.45%、困难权重 96.05%，不再是当前可选档位或当前规则下的结论。
 - 历史跨权重与稳定性验证：
   - 一般档对简单档胜率 **75.65%**；困难档对一般档胜率 **73.65%**。
   - 最终困难档对 100 次模型 **82.4%**、对 300 次模型 **71.6%**、对原始 400 次模型 **66.0%**；对 200 次模型胜率 47.7% + 平局 25.1%，综合得分 **60.25%**，未被任一早期锚点明显克制。
@@ -271,7 +254,8 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 ### 7.0 当前统一入口与素材闭环
 
 - 页面只有一个“人机对战”按钮；`POST /api/create` 只接受 `{ name, mode: "ai" }` 作为客户端契约，调用方仍传旧的 `difficulty` 时服务端会忽略。
-- 当前 `UNIFIED_AI_POLICY_ORDER = ['easy','normal','hard','research','counter','tactician','berserker-rule']`：前六项是实际存在的权重模型，最后一项是不依赖权重文件的内置狂战士规则模型，七者等概率抽取；重赛会重新抽签。`easy / normal / hard / research` 等文件名仅为内部池兼容编号，不再代表用户可见难度。
+- 当前随机池由 `unifiedAiPolicyOrder()` 读取 `sim/weights/pool/manifest.json`：`models`（通用模型，当前 4 个：`moe-v14-u260`、`tactician-v31-u1170`、`research-v3-u360`、`tactician-v32-u1273`）+ `specialists`（英雄专精，每位英雄 1 个专精槽，当前 7 份，圣骑士为 `specialist-paladin-v8-u1634`）+ 内置 `berserker-rule`，当前共 12 个策略等概率抽取；重赛重新抽签，成员以 manifest 为准。manifest 缺失时回退旧 `LEGACY_UNIFIED_AI_POLICY_ORDER`。旧槽位文件 `easy/normal/hard/research/counter` 仅作兼容保留，不再代表用户可见难度。
+- **一键训练纳池按同系列迭代**（`sim/quick_train.py` 的 `general_series_key` / `same_series_entries` / `pick_retire_entries`）：新专精只替换同英雄的旧专精（同英雄多余副本一并移入 `_retired/`，每位英雄只保留 1 个专精槽）；通用模型只替换同系列（去掉 `-u<update>` 的基础名，如 `tactician-v32-u1273` 属 `tactician-v32` 系列）里强度最低的 1 个；同系列没有旧模型时不淘汰（随机池 +1，允许超过 12 个策略）。任何系列都不会被清空，每个系列始终至少留有 1 个模型可继续训练。`--retire` 指定的 id 也必须同系列，跨系列会报错。此前一键训练误按全池末位淘汰挤掉了 `tactician-v32-u1273`、`specialist-priest-v8-u2560`、`research-v3-u360`，已恢复并清理多出来的圣骑士副本（仅保留 `specialist-paladin-v8-u1634`）。
 - `berserker-rule` 固定狂战士与 `沐浴神光`（圣光术），首回合同时购买巨斧与铁甲；技能就绪必放，冷却时按持久化的祈福概率在祈福/普攻间抽取。完全格挡使祈福概率 +20 个百分点，未被完全格挡的普攻使祈福概率 −15 个百分点并夹在 0–100%；祈福成功后下一回合购买一件布甲，被打断不买。该模型同时参与后台互搏，结束后历史显示型号“狂战士规则”。
 - 对外 `state` 与 SSE 在对局进行中只显示 `difficulty:"unified"` / `AI·未知对手`；对局结束后历史记录保存 `aiModel` 并在历史列表与复盘显示真实型号。旧 `unified` 历史按对局 id 从真人素材回填，找不到时显示“未知”。
 - 每场统一人机对局都走真人素材采集，完整结束后向 `data/human-decisions.jsonl` 追加 `herobattle-human-v1`。记录包含 96 维观测、合法掩码、行动/购买、AI 概率、规则版本、逐回合局面和终局，不包含玩家 token。
@@ -286,7 +270,7 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 - **锚点联赛精修**：基础自博弈出现跨阶段循环克制，原始 400 次模型对 150 次模型胜率仅 12.4%。因此从 400 次 checkpoint 续训，永久保留 150/200/300/350 次模型为锚点，以 `--anchor-prob 0.65` 混入对手池，精修到 560 次，产物在 `sim/runs/ppo-league`。
 - **固定种子评估**：`sim/eval.py` 默认 2000 局，支持随机或 checkpoint 对手、独立种子、Wilson 95% 置信区间与英雄覆盖统计。
 - **代际基线评估**：`sim/baselines/` 固化保存百代或半百代检查点（来源见 `index.json`），`sim/generation_eval.py` 自动用同一随机种子让候选模型分别对战 n-100、n-200、n-300，并汇总胜负、平局、得分、区间与平均回合。单看 n-100 会受非传递循环误导，必须至少同时看三代基线。
-- **导出**：`sim/export_weights.py` 将 checkpoint 转换为纯 JSON，导出前校验特征、动作和装备顺序；当前内部池为 `sim/weights/{easy,normal,hard,research,counter}.json`。
+- **导出**：`sim/export_weights.py` 将 checkpoint 转换为纯 JSON，导出前校验特征、动作和装备顺序；当前随机池权重在 `sim/weights/pool/`（由 `manifest.json` 登记，被淘汰的模型移入 `pool/_retired/`），旧槽位 `sim/weights/{easy,normal,hard,research,counter}.json` 仅作历史兼容。
 - 完整训练、评估、导出命令见 `README.md` 的“AI 训练与导出（离线）”；训练脚本默认 `--device cpu`，运行时不需要 Python。
 
 ### 7.2 原三档配置（历史内部权重来源）
@@ -396,11 +380,11 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 - 文件 I/O 用 UTF-8；PowerShell 5.1 不支持 `&&`/`||`，用独立语句与 `$LASTEXITCODE` 检查。
 - `game.mjs` 的冷却算法较特殊：使用技能时 `coolDown = 基础冷却 + num`（旧逻辑保留），之后回合末 -1；训练/评估若做数值核算按这个规则算，不要想当然按“固定冷却”。
 - 特性边界语义（重构后已固定，勿随意改）：
-  - 铁壁仅在**完全格挡普通普攻**（攻击威力严格低于格挡值）时 +1 层，格挡者正常反击；势均力敌和被击穿都不触发铁壁叠层或反击。
-  - 圣骑士守护只在暴击**实际命中**（未完全格挡）后叠层；被完全格挡的暴击不叠层，但暴击减免在格挡判定前已生效。
+  - 铁壁仅在**完全格挡普通普攻**（攻击威力严格低于格挡值）时 +1 层，格挡者正常反击；每层 +10 格挡值、+15% 格挡反击伤害，最多 3 层（格挡值 245→275）；势均力敌和被击穿都不触发铁壁叠层或反击。
+  - 圣骑士守护在暴击**实际命中**（含法师技能暴击）后叠层；完全格挡成功且对方攻击触发暴击判定时同样叠层并获庇佑（势均力敌不叠）。庇佑是回合开始生效的待发状态：同回合新获得的庇佑不强化本回合已选动作；庇佑使下一次能产生收益的行动（普攻/格挡反击、伤害或治疗技能、恢复、祈福）必定「效果超群」×1.5 并消耗，被打断的祈福/恢复不消耗；该次普攻/反击/伤害技能若同时暴击，按暴击倍率再 ×1.5（×1.5×1.5）。
   - 穿隙在对手选择格挡时触发（包括完全格挡与势均力敌，未格挡不触发），公式为 `溢出 + round(被格挡部分 × 触发前穿透率)`；初始穿透 20%，伤害结算后穿透 +3 个百分点且原始攻击力 +3，最多 6 层（穿透 38%，累计攻击 +18），满层后不再增长。格挡本身的完全格挡反击/势均力敌不反击/击穿不反击边界保持不变。
   - 奥术专注/圣疗的本次施法/治疗按**施法前已有层数**加成，之后再加层。
-  - 狂怒按累计已损失生命叠永久层，每 10% 1 层、最多 20 层（每层暴击率 +2%、倍率 +0.08；20 层为 60% / 3.1×）；回血与加装不清层，血量为负/超量伤害仍按实际扣血量累计。
+  - 狂怒按累计已损失生命叠永久层，每 10% 1 层、最多 20 层（每层暴击率 +2%、倍率 +0.04；20 层为 70% / 2.3×）；回血与加装不清层，血量为负/超量伤害仍按实际扣血量累计。
 - 事件协议已变：不再有 `reflect` 字段；前端 `stage.js` 已适配 `counter` 与 `graze`，新客户端/工具按新事件字段解析。
 - 通过 API 单边操作做测试时，对手 SSE 不在线会显示“断线…”，属正常现象（真实双人浏览器都有 SSE）。
 - 训练环境 worker 的 `compact` 输出里 `obs` 是 `[2][39]`（不是 41）；如未来改特征维度，必须同步改 `FEATURE_NAMES`、Python 端和 JS 推理端。
@@ -422,7 +406,7 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 - 人机推理：`D:\HeroBattle\ai.mjs`
 - 前端：`D:\HeroBattle\public\{index.html,app.js,stage.js,style.css,heroes.js}`
 - 训练环境与脚本：`D:\HeroBattle\sim\{hb-env.mjs,bridge.py,ppo_model.py,train_ppo.py,eval.py,generation_eval.py,stop_eval.py,export_weights.py}`
-- 运行时权重：`D:\HeroBattle\sim\weights\{easy,normal,hard}.json`
+- 运行时权重：`D:\HeroBattle\sim\weights\pool\*.json`（由 `manifest.json` 登记，淘汰模型在 `pool\_retired\`；旧槽位 `sim\weights\{easy,normal,hard,research,counter}.json` 仅作兼容）
 - 测试：`D:\HeroBattle\tests\{game,server,history,hb-env,ai,ai-server}.test.mjs`
 - 文档：`D:\HeroBattle\README.md`、`D:\HeroBattle\HANDOFF.md`
 - 训练产物：`D:\HeroBattle\sim\runs\`（本地 checkpoint，已被 Git 忽略，不随仓库分发）

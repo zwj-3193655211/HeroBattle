@@ -151,7 +151,7 @@ test('hb-env：双座位同时选动作同时结算；格挡成功触发格挡�
   assert.ok(!out.events.some((e) => e.outcome === 'fullBlock' && 'reflect' in e), '不再有反伤');
   const warrior = out.observation.seats[0].self;
   assert.equal(warrior.traitStacks, 1, '铁壁完全格挡 +1 层');
-  assert.equal(warrior.blockValue, 250, '格挡值 245 → 250');
+  assert.equal(warrior.blockValue, 255, '格挡值 245 → 255');
   assert.equal(warrior.health, 1300, '完全格挡者不掉血');
   assert.ok(out.observation.seats[1].self.health < 1200, '圣骑士吃到了格挡反击伤害');
   // 圣骑士是被反击方：反击暴击命中他时按「受到命中暴击」叠加守护

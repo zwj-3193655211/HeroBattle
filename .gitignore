@@ -4,6 +4,8 @@ data/
 .DS_Store
 __pycache__/
 *.pyc
+.pytest_cache/
+.workbuddy/
 sim/runs/
 sim/weights/*.pt
 # 本地安装的可选 cpolar 二进制
