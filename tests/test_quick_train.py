@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -270,7 +271,7 @@ def test_pick_retire_entries_is_scoped_to_same_series(tmp_path):
         == []
     )
     assert qt.build_retire_hint({"specialist_hero": "法师"}, entries, tmp_path).startswith(
-        "池内没有同系列旧模型"
+        "池内没有同英雄旧专精"
     )
     assert "同英雄（圣骑士）专精" in qt.build_retire_hint(
         {"id": "specialist-paladin-v8-u1635", "specialist_hero": "圣骑士"}, entries, tmp_path
@@ -335,7 +336,7 @@ def test_promote_rejects_cross_series_retire(tmp_path):
     }
     manifest_path = pool_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
-    with pytest.raises(ValueError, match="不属于同系列"):
+    with pytest.raises(ValueError, match="不是同英雄"):
         qt.promote_to_pool(
             repo_dir=tmp_path,
             pool_dir=pool_dir,
@@ -1043,3 +1044,268 @@ def test_promote_skips_qualifier_when_games_zero(tmp_path, monkeypatch):
     assert result["promoted"] is True
     assert result["qualifier"] is None
     assert result["retired_ids"] == ["tactician-v31-u1170"]
+
+
+def test_rule_eval_games_resolution_and_rule_opponent_eval_command(
+    tmp_path, monkeypatch
+):
+    assert qt.resolve_rule_eval_games(argparse.Namespace(eval_games=200)) == 200
+    assert (
+        qt.resolve_rule_eval_games(
+            argparse.Namespace(eval_games=200, rule_eval_games=-1)
+        )
+        == 200
+    )
+    assert (
+        qt.resolve_rule_eval_games(argparse.Namespace(eval_games=200, rule_eval_games=0))
+        == 0
+    )
+    assert (
+        qt.resolve_rule_eval_games(
+            argparse.Namespace(eval_games=200, rule_eval_games=300)
+        )
+        == 300
+    )
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(list(cmd))
+        out = cmd[cmd.index("--out") + 1]
+        Path(out).write_text(
+            json.dumps(
+                {
+                    "games": 50,
+                    "wins": 30,
+                    "losses": 20,
+                    "draws": 0,
+                    "win_rate": 0.6,
+                    "score": 0.6,
+                    "wilson_95": [0.46, 0.73],
+                    "mean_rounds": 8.0,
+                }
+            ),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(qt.subprocess, "run", fake_run)
+    rule_opponent = qt.make_rule_opponent()
+    rep = qt.evaluate_match(
+        {"specialist_hero": ""},
+        rule_opponent,
+        tmp_path / "ckpt.pt",
+        tmp_path / "out.json",
+        games=50,
+        seed=7,
+        repo_dir=tmp_path,
+    )
+    assert rep["games"] == 50
+    rule_cmd = calls[0]
+    assert rule_cmd[rule_cmd.index("--opponent") + 1] == "berserker-rule"
+    assert "--opponent-hero" not in rule_cmd
+    summary = qt.summarize_match(rep, rule_opponent)
+    assert summary["opponent_id"] == "berserker-rule"
+    assert summary["opponent_checkpoint"] is None
+    assert summary["is_rule_opponent"] is True
+
+    # 普通模型对手仍传 checkpoint 路径与专精英雄绑定
+    calls.clear()
+    opponent = {
+        "id": "specialist-paladin-v8-u1634",
+        "checkpoint_path": str(tmp_path / "opp.pt"),
+        "specialist_hero": "圣骑士",
+    }
+    qt.evaluate_match(
+        {"specialist_hero": "游侠"},
+        opponent,
+        tmp_path / "ckpt.pt",
+        tmp_path / "out2.json",
+        games=50,
+        seed=8,
+        repo_dir=tmp_path,
+    )
+    model_cmd = calls[0]
+    assert model_cmd[model_cmd.index("--opponent") + 1] == str(tmp_path / "opp.pt")
+    assert model_cmd[model_cmd.index("--opponent-hero") + 1] == "圣骑士"
+    assert model_cmd[model_cmd.index("--model-hero") + 1] == "游侠"
+    assert qt.summarize_match(rep, opponent)["is_rule_opponent"] is False
+
+
+def make_minimal_report(rule_baseline=None) -> dict:
+    summary = {
+        "opponent_id": "x",
+        "games": 10,
+        "wins": 5,
+        "losses": 5,
+        "draws": 0,
+        "win_rate": 0.5,
+        "score": 0.5,
+        "wilson_95": [0.24, 0.76],
+        "mean_rounds": 8.0,
+    }
+    return {
+        "generated_at": "2026-12-21 15:00:00",
+        "protagonist": {
+            "id": "tactician-v31-u1170",
+            "family_label": "战术家",
+            "update": 1170,
+            "source_checkpoint": "ckpt.pt",
+            "specialist_hero": None,
+        },
+        "training": {
+            "games_target": 2000,
+            "episodes": 2000,
+            "updates_run": 10,
+            "start_update": 1170,
+            "final_update": 1184,
+            "duration_sec": 10.0,
+            "final_checkpoint": "ckpt.pt",
+            "resume_command": "python sim/train_ppo.py --resume ckpt.pt",
+        },
+        "sparring_results": [],
+        "self_play": {"mirror_new_vs_new": summary, "vs_initial_self": summary},
+        "decision_probabilities": {
+            "total_games": 20,
+            "total_decisions": 100,
+            "total_purchases": 10,
+            "action": {
+                "rates": {key: 0.2 for key in qt.ACTION_NAMES},
+                "counts": {key: 20 for key in qt.ACTION_NAMES},
+            },
+            "buy": {
+                "counts": {"巨斧": 5, "none": 0},
+                "per_game": {"巨斧": 0.25},
+                "buys_per_game": 0.5,
+            },
+        },
+        "total_eval_games": 20,
+        "action_shaping": {"enabled": False},
+        "rule_baseline": rule_baseline,
+    }
+
+
+def test_report_and_console_include_rule_baseline(capsys):
+    baseline = {
+        "opponent_id": "berserker-rule",
+        "label": "狂战士规则",
+        "games": 50,
+        "wins": 32,
+        "losses": 17,
+        "draws": 1,
+        "win_rate": 0.64,
+        "score": 0.65,
+        "wilson_95": [0.50, 0.76],
+        "mean_rounds": 8.0,
+        "is_rule_opponent": True,
+    }
+    report = make_minimal_report(baseline)
+    md = qt.build_markdown_report(report)
+    assert "## 规则模型基线" in md
+    assert "berserker-rule" in md
+    assert "64.00%" in md
+    qt.print_console_summary(report)
+    out = capsys.readouterr().out
+    assert "规则模型基线" in out
+    assert "berserker-rule" in out
+    assert "64.00%" in out
+
+
+def test_qualifier_candidates_include_same_series_and_allow_manual_choice(tmp_path):
+    repo, _, _, manifest = make_full_general_pool(tmp_path)
+    entries = qt.pool_entries_from_manifest(manifest, repo)
+    # 新 moe 入池：同系列旧 moe（加入后该系列仍有 1 个）与有多余副本的 tactician 均可守擂；
+    # research 是系列唯一模型，不可被替换；按强度分最弱在前，无评分排最后。
+    candidates = qt.qualifier_candidates(
+        {"id": "moe-v15-u300", "family": "moe"}, entries, repo
+    )
+    assert [entry["id"] for entry, _ in candidates] == [
+        "moe-v14-u260",
+        "tactician-v31-u1170",
+        "tactician-v33-u1315",
+    ]
+    assert candidates[0][1] == pytest.approx(0.61)
+    assert candidates[1][1] == pytest.approx(0.626)
+    assert candidates[2][1] is None
+    # 新 tactician 入池（同系列：v31/v33；moe 系列唯一受保护）
+    t_candidates = qt.qualifier_candidates(
+        {"id": "tactician-v34-u1400", "family": "tactician"}, entries, repo
+    )
+    assert [entry["id"] for entry, _ in t_candidates] == [
+        "tactician-v31-u1170",
+        "tactician-v33-u1315",
+    ]
+    # 解析交互选择：空=默认末位、编号、id、无效输入
+    assert qt.resolve_qualifier_choice("", candidates) == "moe-v14-u260"
+    assert qt.resolve_qualifier_choice("2", candidates) == "tactician-v31-u1170"
+    assert (
+        qt.resolve_qualifier_choice("tactician-v33-u1315", candidates)
+        == "tactician-v33-u1315"
+    )
+    with pytest.raises(ValueError):
+        qt.resolve_qualifier_choice("research-v3-u360", candidates)
+    assert qt.resolve_qualifier_choice("1", []) == ""
+
+
+def test_promote_uses_manually_chosen_qualifier_opponent(tmp_path, monkeypatch):
+    repo, pool_dir, manifest_path, _ = make_full_general_pool(tmp_path)
+    fake_export_policy(monkeypatch)
+    seen = []
+    monkeypatch.setattr(
+        qt,
+        "evaluate_match",
+        lambda profile, opponent, ckpt, out_json, *, games, seed, **kw: (
+            seen.append({"opponent": opponent["id"], "games": games})
+            or fake_eval_report(0.55)(
+                profile, opponent, ckpt, out_json, games=games, seed=seed
+            )
+        ),
+    )
+    result = qt.promote_to_pool(
+        repo_dir=repo,
+        pool_dir=pool_dir,
+        manifest_path=manifest_path,
+        profile={"id": "tactician-v31-u1170", "base_id": "tactician-v31", "family": "tactician"},
+        final_checkpoint=repo / "sim/runs/quick-x/latest.pt",
+        final_update=1400,
+        run_dir=repo / "sim/runs/quick-x",
+        report_rel="report.json",
+        protagonist_id="tactician-v31-u1170",
+        sparring_ids=[],
+        trained_episodes=2000,
+        trained_updates=10,
+        ts="20261221-160000",
+        qualifier_games=1000,
+        requested_opponent_id="tactician-v33-u1315",
+    )
+    assert result["promoted"] is True
+    assert seen == [{"opponent": "tactician-v33-u1315", "games": 1000}]
+    assert result["qualifier"]["opponent_id"] == "tactician-v33-u1315"
+    assert result["retired_ids"] == ["tactician-v33-u1315"]
+    updated = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert [m["id"] for m in updated["models"]] == [
+        "moe-v14-u260",
+        "research-v3-u360",
+        "tactician-v31-u1170",
+        "tactician-v31-u1400",
+    ]
+    assert updated["retired"][-1]["id"] == "tactician-v33-u1315"
+    # 自选守擂模型必须是可守擂候选（系列唯一模型 / 不存在 / 专精均拒绝）
+    with pytest.raises(ValueError, match="不在可守擂候选内"):
+        qt.promote_to_pool(
+            repo_dir=repo,
+            pool_dir=pool_dir,
+            manifest_path=manifest_path,
+            profile={"id": "tactician-v33-u1315", "base_id": "tactician-v33", "family": "tactician"},
+            final_checkpoint=repo / "sim/runs/quick-y/latest.pt",
+            final_update=1401,
+            run_dir=repo / "sim/runs/quick-y",
+            report_rel="report.json",
+            protagonist_id="tactician-v33-u1315",
+            sparring_ids=[],
+            trained_episodes=1,
+            trained_updates=1,
+            ts="20261221-160100",
+            qualifier_games=1000,
+            requested_opponent_id="research-v3-u360",
+        )

@@ -6,9 +6,9 @@
   3. 可选配置动作强化（动作奖励强化：动作“成功”时加训练奖励 / 动作预期训练：
      把某动作的平均出现概率拉向目标值），不选则直接回车进行普通训练；
   4. 训练指定局数（默认 2000 局，对手只在所选陪练中均匀抽取）；
-  5. 产出新检查点、训练报告（对阵各陪练胜率 / 镜像与新旧自我博弈胜率 /
+  5. 产出新检查点、训练报告（对阵各陪练胜率 / 狂战士规则模型 berserker-rule 基线 / 镜像与新旧自我博弈胜率 /
      出招概率 / 平均每局购买各装备件数）；
-  6. 询问是否将新检查点纳入当前人机对战随机池：专精只替换同英雄专精（每位英雄 1 个专精槽）；通用模型共 4 个槽位（3 个系列各 1 个保底 + 1 个浮动位）。满 4 槽后通用新模型需先与末位守擂候选打「满槽资格赛」（默认 1000 局，得分率 > 0.5 才占槽，落败则权重归档 _retired/、池子不变；--retire 显式指定替换或 --qualifier-games 0 可跳过资格赛）；各系列都只有 1 个时池子允许超过上限；
+  6. 询问是否将新检查点纳入当前人机对战随机池：专精只替换同英雄专精（每位英雄 1 个专精槽）；通用模型共 4 个槽位（3 个系列各 1 个保底 + 1 个浮动位）。满 4 槽后通用新模型需先打「满槽资格赛」：守擂模型是旧通用模型（不要求同系列，只要替换后该系列仍至少留 1 个），默认取强度分最弱的末位、也可自行选择或 `--qualifier-opponent` 指定；默认 1000 局（`--qualifier-games`），得分率 > 0.5 才占槽，落败则权重归档 `_retired/`、池子不变；`--retire` 显式指定替换或 `--qualifier-games 0` 可跳过资格赛；各系列都只有 1 个时池子允许超过上限；
   7. 交互模式下不退出脚本：可继续以新检查点再训一轮 / 重新选择 / 查看报告 / 退出。
 
 用法：
@@ -531,6 +531,35 @@ def run_streaming(cmd: list[str], cwd: Path) -> None:
 # ─────────────────────────── 评估 ───────────────────────────
 
 
+RULE_OPPONENT_ID = "berserker-rule"
+RULE_OPPONENT_LABEL = "狂战士规则"
+
+
+def opponent_is_rule(opponent: dict[str, Any]) -> bool:
+    """是否为内置规则模型对手（无 checkpoint / 权重文件，只按规则脚本出招）。"""
+    return bool(opponent.get("rule") or opponent.get("opponent_kind") == "rule")
+
+
+def make_rule_opponent() -> dict[str, Any]:
+    """评估用的狂战士规则基线对手（与线上人机随机池追加的 berserker-rule 同一份规则）。"""
+    return {
+        "id": RULE_OPPONENT_ID,
+        "label": RULE_OPPONENT_LABEL,
+        "rule": True,
+        "opponent_kind": "rule",
+        "rule_id": RULE_OPPONENT_ID,
+    }
+
+
+def resolve_rule_eval_games(args: argparse.Namespace) -> int:
+    """规则基线评估局数：-1（默认）= 同 --eval-games；0 = 关闭；>0 = 指定局数。"""
+    raw = getattr(args, "rule_eval_games", -1)
+    requested = -1 if raw is None else int(raw)
+    if requested == -1:
+        return int(args.eval_games)
+    return max(0, int(requested))
+
+
 def evaluate_match(
     profile: dict[str, Any],
     opponent: dict[str, Any],
@@ -546,13 +575,19 @@ def evaluate_match(
     if games <= 0:
         raise ValueError("评估局数必须大于 0")
     combos_path = combos_path or (Path(repo_dir) / "sim" / "combos.json")
+    rule_opponent = opponent_is_rule(opponent)
+    opponent_arg = (
+        str(opponent.get("rule_id") or opponent.get("id") or RULE_OPPONENT_ID)
+        if rule_opponent
+        else str(opponent["checkpoint_path"])
+    )
     cmd = [
         sys.executable,
         str(Path(repo_dir) / "sim" / "eval.py"),
         "--model",
         str(model_checkpoint),
         "--opponent",
-        str(opponent["checkpoint_path"]),
+        opponent_arg,
         "--games",
         str(int(games)),
         "--seed",
@@ -568,7 +603,7 @@ def evaluate_match(
     ]
     if profile.get("specialist_hero"):
         cmd += ["--model-hero", str(profile["specialist_hero"])]
-    if opponent.get("specialist_hero"):
+    if not rule_opponent and opponent.get("specialist_hero"):
         cmd += ["--opponent-hero", str(opponent["specialist_hero"])]
     if combos_path.exists():
         cmd += ["--combos", rel_path(combos_path, repo_dir), "--combo-explore", "0.2"]
@@ -591,10 +626,13 @@ def evaluate_match(
 
 
 def summarize_match(report: dict[str, Any], opponent: dict[str, Any]) -> dict[str, Any]:
+    checkpoint = opponent.get("checkpoint_path")
     return {
-        "opponent_id": opponent.get("id") or Path(str(opponent.get("checkpoint_path"))).stem,
-        "opponent_checkpoint": rel_path(opponent["checkpoint_path"]),
+        "opponent_id": opponent.get("id")
+        or (Path(str(checkpoint)).stem if checkpoint else ""),
+        "opponent_checkpoint": rel_path(checkpoint) if checkpoint else None,
         "opponent_specialist_hero": opponent.get("specialist_hero") or None,
+        "is_rule_opponent": opponent_is_rule(opponent),
         "games": int(report.get("games") or 0),
         "wins": int(report.get("wins") or 0),
         "losses": int(report.get("losses") or 0),
@@ -671,7 +709,7 @@ def format_purchase_item(name: str, count: int, total_games: int, per_game: floa
     return f"{name} {format_purchase_count(count, total_games)}（{item_purchase_frequency(per_game)}）"
 
 
-# ─────────────────────────── 随机池同系列迭代 / 纳池 ───────────────────────────
+# ─────────────────────────── 随机池 4 槽位 / 专精槽迭代 / 满槽资格赛 ───────────────────────────
 
 
 def pool_strength(entry: dict[str, Any], repo_dir: Path = REPO_DIR) -> float | None:
@@ -730,7 +768,7 @@ def general_series_key(entry: dict[str, Any]) -> str:
 def same_series_entries(
     new_entry: dict[str, Any], entries: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """纳池替换的作用域：专精只在本英雄专精内迭代，通用模型只在同系列（同 family）通用模型内迭代。"""
+    """专精同英雄 / 通用同 family 的条目（用于判断系列归属；通用满槽守擂候选见 ``qualifier_candidates``）。"""
     if new_entry.get("specialist_hero"):
         hero = str(new_entry["specialist_hero"])
         slug = str(new_entry.get("hero_slug") or HERO_SLUGS.get(hero, ""))
@@ -753,6 +791,41 @@ def same_series_entries(
     ]
 
 
+def qualifier_candidates(
+    new_entry: dict[str, Any],
+    entries: list[dict[str, Any]],
+    repo_dir: Path = REPO_DIR,
+) -> list[tuple[dict[str, Any], float | None]]:
+    """通用满 4 槽时所有可做守擂候选的旧通用模型，按强度分从弱到强（无评分排最后）。
+
+    候选口径（不是「同系列」）：任何旧通用模型，只要把它换成新模型后它所属系列仍至少留 1 个。
+    - 新模型同系列的旧模型（新模型本身会补上该系列名额）；
+    - 其他有多余副本的系列（它们占的是第 4 个浮动位）；
+    - 每个系列都至少保留 1 个：系列唯一的旧模型不可做守擂候选。
+    专精或未满 4 槽时返回空列表。
+    """
+    if new_entry.get("specialist_hero"):
+        return []
+    general = [item for item in entries if not item.get("specialist_hero")]
+    counts: dict[str, int] = {}
+    for item in general:
+        family = general_series_key(item)
+        counts[family] = counts.get(family, 0) + 1
+    new_family = general_series_key(new_entry)
+    counts[new_family] = counts.get(new_family, 0) + 1
+    if len(general) + 1 <= GENERAL_SLOT_LIMIT:
+        return []
+    candidates = [
+        (item, pool_strength(item, repo_dir))
+        for item in general
+        if counts.get(general_series_key(item), 0) >= 2
+    ]
+    candidates.sort(
+        key=lambda pair: (pair[1] is None, pair[1] if pair[1] is not None else 0.0)
+    )
+    return candidates
+
+
 def pick_retire_entries(
     new_entry: dict[str, Any],
     entries: list[dict[str, Any]],
@@ -762,35 +835,19 @@ def pick_retire_entries(
 
     - 专精：只替换同英雄的旧专精（每位英雄 1 个专精槽，同英雄多余副本一并替换）；
     - 通用：共 ``GENERAL_SLOT_LIMIT``（4）个槽位 = 3 个系列各 1 个保底 + 1 个浮动位。
-      入池后通用模型不超过 4 个时不淘汰；超过 4 个时只在「非系列唯一」（同系列还有别的模型）
-      的旧通用模型里按 ``pool_strength`` 末位淘汰，每个系列始终至少留 1 个；
+      入池后通用模型不超过 4 个时不淘汰；超过 4 个时在 ``qualifier_candidates``
+      （「非系列唯一」的旧通用模型，可跨系列）里按 ``pool_strength`` 末位淘汰，每个系列至少留 1 个；
       若各系列都只剩 1 个（例如又来一个全新系列），则不淘汰，池子允许超过 4 个。
-    - 同系列没有旧模型时不淘汰（返回空列表，随机池 +1）。
+    - 没有任何可淘汰旧模型时不淘汰（返回空列表，随机池 +1）。
     """
     if new_entry.get("specialist_hero"):
         scope = same_series_entries(new_entry, entries)
         return [(item, pool_strength(item, repo_dir)) for item in scope]
     general = [item for item in entries if not item.get("specialist_hero")]
-    counts: dict[str, int] = {}
-    for item in general:
-        family = general_series_key(item)
-        counts[family] = counts.get(family, 0) + 1
-    new_family = general_series_key(new_entry)
-    counts[new_family] = counts.get(new_family, 0) + 1
     excess = len(general) + 1 - GENERAL_SLOT_LIMIT
     if excess <= 0:
         return []
-    candidates = [
-        (item, pool_strength(item, repo_dir))
-        for item in general
-        if counts.get(general_series_key(item), 0) >= 2
-    ]
-    if not candidates:
-        return []
-    candidates.sort(
-        key=lambda pair: (pair[1] is None, pair[1] if pair[1] is not None else 0.0)
-    )
-    return candidates[:excess]
+    return qualifier_candidates(new_entry, entries, repo_dir)[:excess]
 
 
 def build_retire_hint(
@@ -800,7 +857,7 @@ def build_retire_hint(
     requested: str = "",
     qualifier_games: int = 0,
 ) -> str:
-    """交互纳池询问里展示本次要替换的同系列旧模型 / 满槽资格赛对手。"""
+    """交互纳池询问里展示本次要替换的旧模型（专精同英雄旧专精 / 通用满槽资格赛守擂模型）。"""
     if requested:
         return f"替换 {requested}"
     hero = profile.get("specialist_hero")
@@ -818,7 +875,7 @@ def build_retire_hint(
     ]
     if not plans:
         if hero:
-            return "池内没有同系列旧模型，本次不淘汰，随机池 +1"
+            return "池内没有同英雄旧专精，本次不淘汰，随机池 +1"
         general_count = sum(1 for item in entries if not item.get("specialist_hero"))
         if general_count + 1 <= GENERAL_SLOT_LIMIT:
             return f"通用池还有空位（{general_count}/{GENERAL_SLOT_LIMIT}），本次不淘汰，随机池 +1"
@@ -827,8 +884,8 @@ def build_retire_hint(
         return f"替换同英雄（{hero}）专精：{'、'.join(parts)}"
     if qualifier_games > 0:
         return (
-            f"通用池满 {GENERAL_SLOT_LIMIT} 槽，新模型将与守擂候选 {'、'.join(parts)} "
-            f"打 {qualifier_games} 局资格赛（胜者占槽）"
+            f"通用池满 {GENERAL_SLOT_LIMIT} 槽，新模型将与守擂模型 {'、'.join(parts)} "
+            f"打 {qualifier_games} 局资格赛（胜者占槽；纳池时可自选守擂模型）"
         )
     return f"通用池满 {GENERAL_SLOT_LIMIT} 槽，末位淘汰：{'、'.join(parts)}"
 
@@ -839,9 +896,10 @@ def qualifier_candidate(
     repo_dir: Path = REPO_DIR,
     requested_retire_id: str = "",
 ) -> dict[str, Any] | None:
-    """满槽资格赛的守擂候选：通用池满 4 槽且未显式指定 --retire 时，取末位淘汰候选的第一名。
+    """满槽资格赛的默认守擂候选：通用池满 4 槽且未显式指定 --retire 时，取末位候选第一名。
 
-    专精（同英雄槽位迭代）或未满槽 / 各系列均唯一时不打资格赛，返回 None。
+    候选不是「同系列」概念：是可淘汰的旧通用模型（非系列唯一，可跨系列），见
+    ``qualifier_candidates``。专精（同英雄槽位迭代）或未满槽 / 各系列均唯一时不打资格赛，返回 None。
     """
     if new_entry.get("specialist_hero") or requested_retire_id:
         return None
@@ -851,8 +909,24 @@ def qualifier_candidate(
     return plans[0][0]
 
 
+def resolve_qualifier_choice(
+    raw: str,
+    candidates: list[tuple[dict[str, Any], float | None]],
+) -> str:
+    """解析守擂模型选择：空 = 默认（排序第一的末位候选）；编号或模型 id；无效抛 ValueError。"""
+    if not candidates:
+        return ""
+    text = str(raw or "").strip()
+    if not text:
+        return str(candidates[0][0]["id"])
+    for index, (entry, _score) in enumerate(candidates, start=1):
+        if text == str(index) or text == str(entry.get("id") or ""):
+            return str(entry["id"])
+    raise ValueError("请选择候选列表中的编号或模型 id")
+
+
 def qualifier_passed(score: float) -> bool:
-    """资格赛判定：新模型对守擂候选的得分率（胜1平0.5）严格大于 0.5 才算胜出；平局守擂方留槽。"""
+    """资格赛判定：新模型对守擂模型的得分率（胜1平0.5）严格大于 0.5 才算胜出；平局守擂方留槽。"""
     return float(score) > 0.5
 
 
@@ -867,7 +941,7 @@ def run_qualifier(
     repo_dir: Path = REPO_DIR,
     device: str = "cpu",
 ) -> dict[str, Any]:
-    """满槽资格赛：新模型与守擂候选对打，得分率 > 0.5 才占槽。"""
+    """满槽资格赛：新模型与守擂模型对打，得分率 > 0.5 才占槽。"""
     report = evaluate_match(
         profile,
         candidate,
@@ -976,7 +1050,7 @@ def archive_qualifier_loser(
     updated_manifest = json.loads(json.dumps(manifest))
     updated_manifest.setdefault("retired", [])
     reason = (
-        f"满槽资格赛落败：{qualifier['games']} 局对守擂候选 {candidate_id} "
+        f"满槽资格赛落败：{qualifier['games']} 局对守擂模型 {candidate_id} "
         f"得分率 {qualifier['score']:.4f}（守擂方留槽）"
     )
     updated_manifest["retired"].append({"id": new_id, "reason": reason, "at": ts})
@@ -1065,7 +1139,7 @@ def apply_manifest_update(
     ts: str,
     retire_reason: str | list[str],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """纯函数：把新模型写入 manifest 对应分组，并移除待替换的同系列老模型。"""
+    """纯函数：把新模型写入 manifest 对应分组，并移除待替换的旧模型（专精同英雄 / 通用满槽守擂）。"""
     updated = json.loads(json.dumps(manifest))
     retire_entries: list[dict[str, Any]] = []
     for retire_id in retire_ids or []:
@@ -1147,16 +1221,19 @@ def promote_to_pool(
     requested_new_id: str = "",
     requested_new_base: str = "",
     requested_retire_id: str = "",
+    requested_opponent_id: str = "",
     ts: str = "",
     qualifier_games: int = 0,
     qualifier_seed: int | None = None,
     device: str = "cpu",
 ) -> dict[str, Any]:
-    """导出新权重并写入随机池（同系列迭代替换；通用满 4 槽时先打资格赛）。
+    """导出新权重并写入随机池（专精同英雄迭代；通用 4 槽位、满槽先打资格赛）。
 
-    ``qualifier_games > 0``、新模型为通用、未显式指定 ``--retire`` 且池已满 4 槽时，
-    新模型先与末位守擂候选对打 ``qualifier_games`` 局：得分率 > 0.5 才替换守擂候选入池，
-    否则新权重归档到 ``_retired/``、池内模型保持不变（返回 ``promoted=False``）。
+    通用池未满 4 槽直接新增；满 4 槽且未显式指定 ``--retire`` 时，新模型先与守擂模型
+    （默认取可淘汰旧通用模型里强度分最弱的末位候选，可用 ``requested_opponent_id`` 自选；
+    候选不是「同系列」概念——旧通用模型只要替换后其系列仍至少留 1 个即可，可跨系列）
+    对打 ``qualifier_games`` 局：得分率 > 0.5 才替换守擂模型入池，否则新权重归档到
+    ``_retired/``、池内模型保持不变（返回 ``promoted=False``）。
     """
     ts = ts or time.strftime("%Y%m%d-%H%M%S")
     manifest = load_manifest(manifest_path)
@@ -1208,7 +1285,7 @@ def promote_to_pool(
             }
         )
 
-    # 同系列迭代：专精只替换同英雄专精，通用模型只替换通用模型里最弱的那个。
+    # 专精：只替换同英雄旧专精；通用：4 槽位内可跨系列，每个系列至少保留 1 个（满槽时先打资格赛）。
     if requested_retire_id:
         retire_candidates = [item for item in entries if item["id"] == requested_retire_id]
         if not retire_candidates:
@@ -1219,14 +1296,14 @@ def promote_to_pool(
             }
             if requested_retire_id not in scope_ids:
                 raise ValueError(
-                    f"指定替换模型 {requested_retire_id} 不属于同系列（同英雄（{new_entry.get('specialist_hero')}）专精）："
-                    "纳池只能在同系列内迭代（专精只替换同英雄专精，通用只替换通用模型）"
+                    f"指定替换模型 {requested_retire_id} 不是同英雄（{new_entry.get('specialist_hero')}）专精："
+                    "专精只能替换同英雄旧专精，不能替换其他专精或通用模型"
                 )
         else:
             if retire_candidates[0].get("specialist_hero"):
                 raise ValueError(
-                    f"指定替换模型 {requested_retire_id} 不属于同系列（通用模型）："
-                    "纳池只能在同系列内迭代（专精只替换同英雄专精，通用只替换通用模型）"
+                    f"指定替换模型 {requested_retire_id} 不是通用模型："
+                    "通用模型只能替换通用模型，不能替换专精"
                 )
             target_family = general_series_key(retire_candidates[0])
             family_total = sum(
@@ -1246,7 +1323,35 @@ def promote_to_pool(
             (retire_candidates[0], pool_strength(retire_candidates[0], repo_dir))
         ]
     else:
-        retire_plans = pick_retire_entries(new_entry, entries, repo_dir)
+        candidates = qualifier_candidates(new_entry, entries, repo_dir)
+        if requested_opponent_id:
+            chosen = next(
+                (
+                    (entry, score)
+                    for entry, score in candidates
+                    if str(entry["id"]) == requested_opponent_id
+                ),
+                None,
+            )
+            if chosen is None:
+                eligible = "、".join(str(entry["id"]) for entry, _ in candidates) or "无"
+                raise ValueError(
+                    f"指定守擂模型 {requested_opponent_id} 不在可守擂候选内："
+                    f"需为旧通用模型且替换后其系列仍至少留 1 个（当前候选：{eligible}）"
+                )
+            retire_plans = [chosen]
+            general_count = sum(
+                1 for item in entries if not item.get("specialist_hero")
+            )
+            excess = general_count + 1 - GENERAL_SLOT_LIMIT
+            if excess > 1:
+                for candidate in candidates:
+                    if len(retire_plans) >= excess:
+                        break
+                    if candidate[0]["id"] != chosen[0]["id"]:
+                        retire_plans.append(candidate)
+        else:
+            retire_plans = pick_retire_entries(new_entry, entries, repo_dir)
 
     # 备份 manifest 到本次训练目录，避免覆盖仓库内临时文件
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -1266,18 +1371,21 @@ def promote_to_pool(
         specialist_hero=str(profile.get("specialist_hero") or ""),
     )
 
-    # 满槽资格赛：通用池满 4 槽时，新模型必须在对打中战胜末位守擂候选才能占槽。
+    # 满槽资格赛：通用池满 4 槽时，新模型必须在对打中战胜守擂模型才能占槽。
     qualifier: dict[str, Any] | None = None
     qualifier_plan = (
-        qualifier_candidate(new_entry, entries, repo_dir, requested_retire_id)
+        retire_plans[0][0]
         if qualifier_games > 0
+        and not requested_retire_id
+        and not new_entry.get("specialist_hero")
+        and retire_plans
         else None
     )
     if qualifier_plan is not None:
         opponent_ckpt = qualifier_plan.get("checkpoint_path")
         if opponent_ckpt and Path(opponent_ckpt).exists():
             print(
-                f"\n满槽资格赛：{new_id} vs 守擂候选 {qualifier_plan['id']}"
+                f"\n满槽资格赛：{new_id} vs 守擂模型 {qualifier_plan['id']}"
                 f"（{qualifier_games} 局，得分率 > 0.5 才占槽）…",
                 flush=True,
             )
@@ -1319,7 +1427,7 @@ def promote_to_pool(
                 )
         else:
             print(
-                f"\n守擂候选 {qualifier_plan['id']} 缺少检查点，跳过资格赛，按末位淘汰直接替换"
+                f"\n守擂模型 {qualifier_plan['id']} 缺少检查点，跳过资格赛，按末位淘汰直接替换"
             )
 
     retire_ids = [str(entry["id"]) for entry, _ in retire_plans]
@@ -1804,6 +1912,20 @@ def build_markdown_report(report: dict[str, Any]) -> str:
             f"{item['draws']} | {pct(item['win_rate'])} | {pct(item['score'])} | "
             f"[{pct(ci[0])}, {pct(ci[1])}] |"
         )
+    rule_baseline = report.get("rule_baseline")
+    if rule_baseline:
+        ci = rule_baseline.get("wilson_95") or [0.0, 0.0]
+        lines += [
+            "",
+            "## 规则模型基线（狂战士规则，非池内训练模型）",
+            "",
+            "| 对手 | 对局 | 胜 | 负 | 平 | 胜率 | 得分率(胜1平0.5) | 胜率 95% CI |",
+            "|---|---:|---:|---:|---:|---:|---:|---|",
+            f"| `{rule_baseline['opponent_id']}`（{rule_baseline.get('label') or RULE_OPPONENT_LABEL}） | "
+            f"{rule_baseline['games']} | {rule_baseline['wins']} | {rule_baseline['losses']} | "
+            f"{rule_baseline['draws']} | {pct(rule_baseline['win_rate'])} | "
+            f"{pct(rule_baseline['score'])} | [{pct(ci[0])}, {pct(ci[1])}] |",
+        ]
     lines += [
         "",
         "## 自我博弈（镜像对决）",
@@ -1886,14 +2008,14 @@ def build_markdown_report(report: dict[str, Any]) -> str:
                 else "守擂成功，新模型未入池"
             )
             lines.append(
-                f"- 满槽资格赛：{qualifier['games']} 局 vs 守擂候选 `{qualifier['opponent_id']}`，"
+                f"- 满槽资格赛：{qualifier['games']} 局 vs 守擂模型 `{qualifier['opponent_id']}`，"
                 f"胜 {qualifier['wins']} / 负 {qualifier['losses']} / 平 {qualifier['draws']}，"
                 f"得分率 {qualifier['score']:.4f}（> 0.5 才占槽）→ {verdict}"
             )
         if not promotion.get("promoted", True):
             lines += [
                 f"- 结果：资格赛落败，未纳入随机池（权重归档 `{promotion['new_policy_file']}`，"
-                f"守擂候选 `{promotion.get('qualified_out_by')}` 留槽）",
+                f"守擂模型 `{promotion.get('qualified_out_by')}` 留槽）",
                 f"- manifest 备份：`{promotion['manifest_backup']}`",
             ]
         else:
@@ -1908,11 +2030,16 @@ def build_markdown_report(report: dict[str, Any]) -> str:
                 )
                 for index, rid in enumerate(retired_ids)
             ]
-            replace_line = (
-                "- 同系列迭代替换：" + "、".join(retired_parts)
-                if retired_parts
-                else "- 同系列迭代替换：无（池内没有同系列旧模型，随机池 +1）"
-            )
+            if retired_parts:
+                retired_text = "、".join(retired_parts)
+                if qualifier:
+                    replace_line = f"- 资格赛胜出占槽，被替换的守擂旧模型：{retired_text}"
+                elif report["protagonist"].get("specialist_hero"):
+                    replace_line = f"- 同英雄专精迭代：{retired_text}"
+                else:
+                    replace_line = f"- 末位淘汰旧通用模型：{retired_text}"
+            else:
+                replace_line = "- 本次未淘汰旧模型（随机池 +1）"
             lines += [
                 f"- 新模型：`{promotion['new_id']}` → `{promotion['new_policy_file']}`",
                 replace_line,
@@ -1925,6 +2052,8 @@ def build_markdown_report(report: dict[str, Any]) -> str:
         "",
         "- 训练阶段每局对手从所选陪练中均匀抽取，陪练权重全程冻结，仅主角模型更新。",
         "- 评估阶段主角与陪练均使用部署温度 1.0；专精模型固定绑定英雄、技能随机。",
+        "- 规则模型基线：每轮评估固定与 `berserker-rule`（狂战士规则，非池内训练模型、不参与训练/纳池/淘汰）对打，"
+        "对应线上随机池里的固定规则对手；`--rule-eval-games` 可调（默认同 `--eval-games`，0 关闭），其评估对局计入汇总决策概率。",
         "- 镜像对决是新检查点与自身对打（检验无系统性先手偏差）；新旧自我对决是新检查点对训练前的自己。",
     ]
     shaping_settings = report.get("action_shaping") or {}
@@ -1989,6 +2118,16 @@ def print_console_summary(report: dict[str, Any]) -> None:
             f"胜率 {pct(item['win_rate'])}  得分率 {pct(item['score'])}  "
             f"CI [{pct(ci[0])}, {pct(ci[1])}]"
         )
+    rule_baseline = report.get("rule_baseline")
+    if rule_baseline:
+        ci = rule_baseline.get("wilson_95") or [0.0, 0.0]
+        print("规则模型基线（不参与训练/纳池）：")
+        print(
+            f"  vs {rule_baseline['opponent_id']:<34s} {rule_baseline['games']:>4d} 局  "
+            f"胜 {rule_baseline['wins']:>3d} 负 {rule_baseline['losses']:>3d} 平 {rule_baseline['draws']:>2d}  "
+            f"胜率 {pct(rule_baseline['win_rate'])}  得分率 {pct(rule_baseline['score'])}  "
+            f"CI [{pct(ci[0])}, {pct(ci[1])}]"
+        )
     print("自我博弈：")
     for label, key in (
         ("镜像对决（新 vs 新）", "mirror_new_vs_new"),
@@ -2045,6 +2184,15 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--games", type=int, default=2000, help="训练对局数（默认 2000）")
     p.add_argument("--eval-games", type=int, default=200, help="每项评估对局数（默认 200）")
+    p.add_argument(
+        "--rule-eval-games",
+        type=int,
+        default=-1,
+        help=(
+            "评估阶段固定与狂战士规则模型 berserker-rule 的对局数"
+            "（-1 默认 = 同 --eval-games；0 关闭；不影响训练与纳池）"
+        ),
+    )
     p.add_argument("--envs", type=int, default=64)
     p.add_argument("--horizon", type=int, default=4096)
     p.add_argument("--lr", type=float, default=5e-5)
@@ -2056,8 +2204,8 @@ def parse_args() -> argparse.Namespace:
         "--retire",
         default="",
         help=(
-            "指定要替换的同系列老模型 id（必须同系列：专精同英雄 / 通用同基础系列；"
-            "指定后跳过满槽资格赛直接替换；默认按同系列规则自动选，通用满 4 槽时先打资格赛）"
+            "显式指定要替换的旧模型 id：专精必须同英雄专精；通用必须是通用模型且替换后其系列仍至少留 1 个"
+            "（不能淘汰系列唯一模型）；指定后跳过满槽资格赛直接替换"
         ),
     )
     p.add_argument(
@@ -2065,8 +2213,16 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=1000,
         help=(
-            "通用模型满 4 槽纳池时的满槽资格赛局数（新模型 vs 末位守擂候选，得分率 > 0.5 才占槽）；"
+            "通用模型满 4 槽纳池时的满槽资格赛局数（新模型 vs 守擂模型，得分率 > 0.5 才占槽）；"
             "默认 1000，0 表示关闭资格赛直接按末位淘汰替换；指定 --retire 时跳过资格赛"
+        ),
+    )
+    p.add_argument(
+        "--qualifier-opponent",
+        default="",
+        help=(
+            "满槽资格赛自选守擂模型 id（必须为可守擂候选：旧通用模型且替换后其系列仍至少留 1 个）；"
+            "默认自动取强度分最弱的末位候选（无评分排最后）；交互纳池时也会列出候选让你选择"
         ),
     )
     p.add_argument("--promote", action="store_true", help="训练完成后自动纳入随机池")
@@ -2146,7 +2302,15 @@ def print_training_plan(
     if fixed_heroes:
         print("陪练英雄固定：" + "、".join(fixed_heroes))
     print(f"训练局数：{args.games} 局（target-games，达到后停止）")
-    print(f"评估：每个陪练 {args.eval_games} 局 + 镜像对决 + 新旧自我对决")
+    rule_eval_games = resolve_rule_eval_games(args)
+    rule_eval_text = (
+        f" + 狂战士规则基线（berserker-rule）{rule_eval_games} 局"
+        if rule_eval_games > 0
+        else ""
+    )
+    print(
+        f"评估：每个陪练 {args.eval_games} 局{rule_eval_text} + 镜像对决 + 新旧自我对决"
+    )
     if has_action_shaping(shaping):
         print(f"动作强化：{describe_action_shaping(shaping)}")
     else:
@@ -2222,6 +2386,27 @@ def run_training_session(
         )
         eval_reports.append(rep)
         sparring_results.append(summarize_match(rep, opponent))
+
+    # 规则模型基线：固定多打一项 vs berserker-rule（线上随机池的内置规则对手，不参与训练/纳池）
+    rule_eval_games = resolve_rule_eval_games(args)
+    rule_opponent = make_rule_opponent()
+    rule_report: dict[str, Any] | None = None
+    if rule_eval_games > 0:
+        print(
+            f"  对阵 {RULE_OPPONENT_ID}（{RULE_OPPONENT_LABEL}规则基线，{rule_eval_games} 局）…",
+            flush=True,
+        )
+        rule_report = evaluate_match(
+            profile,
+            rule_opponent,
+            final_checkpoint,
+            eval_dir / "vs_berserker_rule.json",
+            games=rule_eval_games,
+            seed=args.seed + 1001,
+            repo_dir=repo_dir,
+            device=args.device,
+        )
+        eval_reports.append(rule_report)
 
     mirror_opponent = {
         "id": "self-mirror",
@@ -2318,6 +2503,7 @@ def run_training_session(
                 "pray_bonus": float(shaping["action_bonus"].get("pray", 0.0) or 0.0),
                 "action_target": shaping["action_target"],
                 "action_target_coef": shaping["action_target_coef"],
+                "rule_eval_games": rule_eval_games,
             },
             "sparring_heroes": {
                 str(entry["id"]): entry.get("specialist_hero") or None
@@ -2359,6 +2545,16 @@ def run_training_session(
             if entry.get("specialist_hero")
         ],
         "sparring_results": sparring_results,
+        "rule_baseline": (
+            {
+                **summarize_match(rule_report, rule_opponent),
+                "rule_id": RULE_OPPONENT_ID,
+                "label": RULE_OPPONENT_LABEL,
+                "games_configured": rule_eval_games,
+            }
+            if rule_report is not None
+            else None
+        ),
         "self_play": {
             "mirror_new_vs_new": summarize_match(mirror_report, mirror_opponent),
             "vs_initial_self": summarize_match(initial_report, initial_opponent),
@@ -2417,6 +2613,7 @@ def run_training_session(
         if answer:
             renamed_base = answer
     qualifier_games = int(getattr(args, "qualifier_games", 0) or 0)
+    qualifier_opponent_id = str(getattr(args, "qualifier_opponent", "") or "")
     if (
         do_promote
         and auto_promote is None
@@ -2428,14 +2625,41 @@ def run_training_session(
             "id": str(profile.get("id") or ""),
             "family": str(profile.get("family") or ""),
         }
-        cand = qualifier_candidate(probe, load_pool_entries(repo_dir), repo_dir)
-        if cand is not None:
+        candidates = qualifier_candidates(probe, load_pool_entries(repo_dir), repo_dir)
+        if candidates:
+            if not qualifier_opponent_id:
+                print(
+                    f"\n通用池满 {GENERAL_SLOT_LIMIT} 槽：可选守擂模型（旧通用模型；"
+                    "替换后其系列仍至少留 1 个，不要求与新模型同系列）："
+                )
+                for index, (entry, score) in enumerate(candidates, start=1):
+                    score_text = (
+                        f"强度分 {score:.4f}" if score is not None else "无强度评分"
+                    )
+                    print(f"  {index}. {entry['id']}（{score_text}）")
+                while True:
+                    try:
+                        raw_opponent = input(
+                            f"选择守擂模型（编号 / 模型 id；直接回车 = 末位候选 {candidates[0][0]['id']}）: "
+                        ).strip()
+                    except EOFError:
+                        raw_opponent = ""
+                        break
+                    try:
+                        qualifier_opponent_id = resolve_qualifier_choice(
+                            raw_opponent, candidates
+                        )
+                    except ValueError as exc:
+                        print(f"  {exc}")
+                        continue
+                    break
+            chosen_id = qualifier_opponent_id or str(candidates[0][0]["id"])
             try:
                 raw_games = input(
-                    f"\n通用池满 {GENERAL_SLOT_LIMIT} 槽：新模型需先与守擂候选 {cand['id']} "
-                    f"打资格赛（胜者占槽，守擂成功则新模型不入池）\n"
+                    f"\n新模型需先与守擂模型 {chosen_id} 打资格赛"
+                    "（胜者占槽，守擂成功则新模型不入池）\n"
                     f"资格赛局数（直接回车 = {qualifier_games}；"
-                    "输入 0 = 跳过资格赛，直接按末位淘汰替换）: "
+                    "输入 0 = 跳过资格赛，直接替换该守擂模型）: "
                 ).strip()
             except EOFError:
                 raw_games = ""
@@ -2445,7 +2669,7 @@ def run_training_session(
                 except ValueError:
                     print(f"  无法识别，沿用默认 {qualifier_games} 局")
     if do_promote:
-        print("\n正在纳入随机池（同系列迭代替换）…")
+        print("\n正在纳入随机池…")
         promotion = promote_to_pool(
             repo_dir=repo_dir,
             pool_dir=pool_dir,
@@ -2462,6 +2686,7 @@ def run_training_session(
             requested_new_id=args.new_id,
             requested_new_base=renamed_base,
             requested_retire_id=args.retire,
+            requested_opponent_id=qualifier_opponent_id,
             ts=ts,
             qualifier_games=qualifier_games,
             qualifier_seed=args.seed + 909,
@@ -2481,20 +2706,25 @@ def run_training_session(
             for index, rid in enumerate(retired_ids)
         )
         if promotion.get("promoted", True):
-            print(
-                f"已纳入随机池：{promotion['new_id']}（{promotion['new_policy_file']}）\n"
-                + (
-                    f"已替换同系列旧模型：{retired_text}"
-                    if retired_text
-                    else "池内没有同系列旧模型，本次未淘汰（随机池 +1）"
-                )
-            )
+            print(f"已纳入随机池：{promotion['new_id']}（{promotion['new_policy_file']}）")
+            if retired_text:
+                if promotion.get("qualifier"):
+                    replace_label = (
+                        "资格赛胜出，已替换守擂旧模型（守擂模型被淘汰）"
+                    )
+                elif report["protagonist"].get("specialist_hero"):
+                    replace_label = "已替换同英雄旧专精"
+                else:
+                    replace_label = "已替换末位旧通用模型"
+                print(f"{replace_label}：{retired_text}")
+            else:
+                print("本次未淘汰旧模型（随机池 +1）")
             print("提示：重启游戏服务后新随机池生效。")
         else:
             print(
                 f"资格赛未通过，未纳入随机池：{promotion['new_id']}"
                 f"（权重已归档 {promotion['new_policy_file']}；"
-                f"守擂候选 {promotion.get('qualified_out_by')} 留槽）"
+                f"守擂模型 {promotion.get('qualified_out_by')} 留槽）"
             )
             print(f"新检查点与训练报告仍保留在：{rel_path(run_dir, repo_dir)}")
             print("继续训练可把新检查点作为主角：")
@@ -2530,6 +2760,8 @@ def main() -> None:
         raise SystemExit("--eval-games 必须大于 0")
     if args.qualifier_games < 0:
         raise SystemExit("--qualifier-games 不能小于 0")
+    if args.rule_eval_games < -1:
+        raise SystemExit("--rule-eval-games 不能小于 -1")
 
     repo_dir = REPO_DIR
     pool_dir = POOL_DIR

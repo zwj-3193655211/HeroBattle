@@ -12,8 +12,8 @@
 - **无界面训练环境 `sim/hb-env.mjs` 已完成**（复用 `game.mjs`、双座位同时选动作同时结算、支持 JSON 行 worker 批量调用），并有自动化测试。
 - **统一人机对战与真人素材闭环已完成**：页面只保留单个「人机对战」入口，不再显示简单/一般/困难/研究档。服务端每次开局和重赛都从 `sim/weights/pool/manifest.json` 的当前随机池（4 个通用模型 + 7 个英雄专精 + 内置 `berserker-rule`，共 12 个策略；一键训练纳池按同系列/4 通用槽位规则迭代成员）均匀抽取，对局进行中不公开型号；结束后历史记录通过 `aiModel` 保存并显示本局真实模型型号。所有统一人机对局都会采集真人行动、购买、观测与终局素材。
 - **反打教师与新候选已接入训练**：`sim/scripted_counter.py` 实现“前段格挡/技能、后段祈福买装”的规则教师；`sim/human_data.py` 校正并加载旧真人记录。反打路线最佳点 `ppo-equipment-v27-counter-refine/ckpt_1120.pt` 已导出为 `sim/weights/counter.json`，但 PPO 最终仍偏向前期买甲，未保留完整反打路线，仅作为隐藏研究对手。
-- **当前 Node 测试 100/100 通过，Python 单测 101/101 通过**（`node --test` / `python -m pytest -q`）；统一入口、随机内部模型、进行中身份隐藏、历史型号记录与旧记录回填、完整真人素材采集、反打教师、真人数据校正、训练环境对拍及一键训练/动作强化/满槽资格赛均有自动化覆盖。
-- **提交状态**：截至 2026-12-21 的改动（一键训练脚本、动作强化、铁壁/庇佑规则调整、购买统计、纳池改为同系列迭代 + 通用满 4 槽满槽资格赛、随机池恢复与文档整理）已提交并推送到 `main`；`.workbuddy/`、`.pytest_cache/`、`__pycache__/`、`sim/runs/`、`data/` 已忽略，不随仓库提交。
+- **当前 Node 测试 100/100 通过，Python 单测 105/105 通过**（`node --test` / `python -m pytest -q`）；统一入口、随机内部模型、进行中身份隐藏、历史型号记录与旧记录回填、完整真人素材采集、反打教师、真人数据校正、训练环境对拍及一键训练/动作强化/满槽资格赛/规则模型基线评估均有自动化覆盖。
+- **提交状态**：截至 2026-12-21 的改动（一键训练脚本、动作强化、铁壁/庇佑规则调整、购买统计、纳池改为专精同英雄迭代 + 通用 4 槽满槽资格赛（守擂模型可自选/可跨系列）、评估固定加入狂战士规则基线、随机池恢复与文档整理）已提交并推送到 `main`；`.workbuddy/`、`.pytest_cache/`、`__pycache__/`、`sim/runs/`、`data/` 已忽略，不随仓库提交。
 
 ---
 
@@ -22,7 +22,7 @@
 - 技术栈：Node.js 纯内置模块（零第三方依赖），浏览器端原生 JS + Canvas 2D；手机免 Python。
 - 当前 Node：`v23.9.0`（要求 `>=18`）。
 - 启动服务：`cd D:\HeroBattle; node server.mjs`（默认端口 8000，自动拉起 cpolar 穿透）；测试用 `node server.mjs --port 8127 --no-tunnel`。
-- 运行测试：`cd D:\HeroBattle; node --test`（当前 **100/100 通过**，约 3 秒）；Python 训练端 `& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q`（当前 **101/101 通过**，约 20 秒）。
+- 运行测试：`cd D:\HeroBattle; node --test`（当前 **100/100 通过**，约 3 秒）；Python 训练端 `& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q`（当前 **105/105 通过**，约 20 秒）。
 - 最近一次提交：见 `git log -1`（2026-12-21：一键训练脚本 / 动作强化、铁壁与守护庇佑规则调整、购买统计口径、文档整理与随机池纳新）。
 - **Python 训练虚拟环境（用户已拍板）**：复用 `D:\mycuda\envs\mycuda\python.exe`（只用于离线训练/评估/导出，游戏运行不依赖 Python）
   - Python 3.10.19，`torch 2.11.0+cu128`，`torch.cuda.is_available() == True`（RTX 5060 Laptop 8GB），`numpy 2.2.6`。
@@ -227,7 +227,7 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 ## 6. 验证记录（2026-12-21 更新）
 
 - `cd D:\HeroBattle; node --test` → **100 tests / 100 pass / 0 fail**。
-- `& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q` → **101 passed**。
+- `& 'D:\mycuda\envs\mycuda\python.exe' -m pytest -q` → **105 passed**。
 - 自动化覆盖（最新）：
   - `tests/game.test.mjs` / `tests/server.test.mjs` / `tests/history.test.mjs`：规则数值（铁壁 3 层 +10/+15%、守护 4 层减免、庇佑效果超群与暴击叠加、穿隙、狂怒、圣疗、奥术专注、技能冷却上限）、完整双人联机流程、存档与 SSE。
   - `tests/hb-env.test.mjs`：固定 seed 复现、双座位同时结算、非法动作原子拒绝、worker 单局/批量命令、`meta` 元数据断言。
@@ -255,7 +255,7 @@ const out = env.step(['attack', { action: 'block', buy: 0, buys: [0, 1] }]); // 
 
 - 页面只有一个“人机对战”按钮；`POST /api/create` 只接受 `{ name, mode: "ai" }` 作为客户端契约，调用方仍传旧的 `difficulty` 时服务端会忽略。
 - 当前随机池由 `unifiedAiPolicyOrder()` 读取 `sim/weights/pool/manifest.json`：`models`（通用模型，4 个槽位 = 3 个系列保底 + 1 个浮动/末位淘汰位，当前 4 个：`moe-v14-u260`、`research-v3-u360`、`tactician-v31-u1170`、`tactician-v33-u1315`）+ `specialists`（英雄专精，每位英雄 1 个专精槽，当前 7 份，圣骑士为 `specialist-paladin-v8-u1634`）+ 内置 `berserker-rule`（无权重文件，`unifiedAiPolicyOrder()` 必然追加，不参与淘汰），当前共 12 个策略等概率抽取；重赛重新抽签，成员以 manifest 为准。manifest 缺失时回退旧 `LEGACY_UNIFIED_AI_POLICY_ORDER`。旧槽位文件 `easy/normal/hard/research/counter` 仅作兼容保留，不再代表用户可见难度。
-- **一键训练纳池按同系列迭代**（`sim/quick_train.py` 的 `general_series_key` / `same_series_entries` / `pick_retire_entries`）：新专精只替换同英雄的旧专精（同英雄多余副本一并移入 `_retired/`，每位英雄只保留 1 个专精槽）；通用模型 4 个槽位 = 3 个系列（`moe` / `tactician` / `research`，缺省取 id 家族前缀）各 1 个保底 + 1 个浮动位：入池后通用 ≤4 个时不淘汰，超过 4 个时只在「非系列唯一」（该系列还有别的模型）的旧通用模型里按 `pool_strength` 末位淘汰（`GENERAL_SLOT_LIMIT = 4`），任何系列都不会被清空；若各系列都只剩 1 个（全新系列到来）则不淘汰，池子允许超过 4 个通用/12 个策略。`--retire` 显式指定的 id 同样受保护约束（专精须同英雄、通用不能是该系列唯一模型）。池现状：圣骑士仅保留 `specialist-paladin-v8-u1634`，tactician 保留 `tactician-v31-u1170` + `tactician-v33-u1315`（`v32-u1273` 在 `_retired/`）。
+- **一键训练纳池：专精同英雄迭代 + 通用 4 槽满槽资格赛**（`sim/quick_train.py` 的 `general_series_key` / `same_series_entries` / `qualifier_candidates` / `pick_retire_entries`）：新专精只替换同英雄的旧专精（同英雄多余副本一并移入 `_retired/`，每位英雄只保留 1 个专精槽）；通用模型 4 个槽位 = 3 个系列（`moe` / `tactician` / `research`，缺省取 id 家族前缀）各 1 个保底 + 1 个浮动位（`GENERAL_SLOT_LIMIT = 4`）：入池后通用 ≤4 个时不淘汰；满 4 槽再入池时先与守擂模型打满槽资格赛——守擂模型从可被替换的旧通用模型里选（不要求同系列：有多余副本的浮动位模型，或与新模型同系列的旧模型；系列唯一模型受保护），默认取强度分最弱末位（无评分排最后），交互列候选可自选（`--qualifier-opponent`）；新模型得分率 > 0.5 才替换它占槽，落败则新权重归档 `_retired/`、池子不变；任何系列都不会被清空；若各系列都只剩 1 个（全新系列到来）则不淘汰，池子允许超过 4 个通用/12 个策略。`--retire` 显式指定替换时跳过资格赛：专精须同英雄、通用不能是该系列唯一模型。池现状（2026-12-21 15:02 后）：通用 4 = `moe-v14-u260`、`research-v3-u360`、`tactician-v33-u1315`、`moe-v14-u290`（`moe-v14-u290` 满槽资格赛 1000 局得分率 0.5555 胜出替换 `tactician-v31-u1170`，后者在 `_retired/`）；圣骑士仅保留 `specialist-paladin-v8-u1634`；`tactician-v32-u1273` 在 `_retired/`。
 - `berserker-rule` 固定狂战士与 `沐浴神光`（圣光术），首回合同时购买巨斧与铁甲；技能就绪必放，冷却时按持久化的祈福概率在祈福/普攻间抽取。完全格挡使祈福概率 +20 个百分点，未被完全格挡的普攻使祈福概率 −15 个百分点并夹在 0–100%；祈福成功后下一回合购买一件布甲，被打断不买。该模型同时参与后台互搏，结束后历史显示型号“狂战士规则”。
 - 对外 `state` 与 SSE 在对局进行中只显示 `difficulty:"unified"` / `AI·未知对手`；对局结束后历史记录保存 `aiModel` 并在历史列表与复盘显示真实型号。旧 `unified` 历史按对局 id 从真人素材回填，找不到时显示“未知”。
 - 每场统一人机对局都走真人素材采集，完整结束后向 `data/human-decisions.jsonl` 追加 `herobattle-human-v1`。记录包含 96 维观测、合法掩码、行动/购买、AI 概率、规则版本、逐回合局面和终局，不包含玩家 token。
