@@ -18,6 +18,12 @@
 
 ## 画面预览
 
+### 项目宣传片
+
+[![英雄对决宣传片预览，点击打开完整视频](docs/promo/hero-duel-preview.gif)](docs/promo/hero-duel-trailer.mp4)
+
+点击预览可打开 38 秒高清宣传片，介绍英雄特性、克制博弈、战局变数、对局复盘和手机游玩。
+
 ### 大厅
 
 ![大厅：创建房间、加入好友房间、人机对战与历史战绩入口](docs/screenshots/lobby.png)
