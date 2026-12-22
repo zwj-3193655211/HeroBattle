@@ -123,21 +123,39 @@ function parsePublicUrl(line) {
 }
 /** 启动中的隧道 Promise（避免并发重复拉起 cpolar） */
 let tunnelStartPromise = null;
+
+/** cpolar 需要直连自己的服务器；外部 shell 里的 HTTP(S)_PROXY 会让它连到本地代理而超时 */
+export function cpolarProcessEnv(env = process.env) {
+  const cleaned = { ...env };
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
+    delete cleaned[key];
+  }
+  return cleaned;
+}
+
+function killTunnelChild(child) {
+  if (!child || child.killed) return;
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    } else {
+      child.kill('SIGTERM');
+    }
+  } catch { /* ignore */ }
+}
 /**
  * 启动 cpolar http 隧道，返回 { publicUrl, error }。
  * cpolar 的原始输出会包含 authtoken 等敏感信息，因此只在内存里解析，绝不打印。
  */
-export function startCpolar(exe, port, timeoutMs = 40000) {
-  if (tunnel.status === 'ready' && tunnel.publicUrl) {
-    return Promise.resolve({ publicUrl: tunnel.publicUrl, error: null });
-  }
-  if (tunnelStartPromise) return tunnelStartPromise;
-  tunnelStartPromise = new Promise((resolve) => {
+/** 单次尝试：启动 cpolar 并等待公网地址；失败时清理子进程以便重试 */
+function runCpolarAttempt(exe, port, timeoutMs) {
+  return new Promise((resolve) => {
     let child;
     try {
       child = spawn(exe, ['http', '-log=stdout', String(port)], {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
+        env: cpolarProcessEnv(),
       });
     } catch (e) {
       tunnel.status = 'error';
@@ -168,8 +186,10 @@ export function startCpolar(exe, port, timeoutMs = 40000) {
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
+      killTunnelChild(child);
+      tunnel.child = null;
       tunnel.status = 'error';
-      tunnel.error = '等待 cpolar 公网地址超时（可能是网络或账号问题）';
+      tunnel.error = `等待 cpolar 公网地址超时（单次已等待 ${Math.round(timeoutMs / 1000)} 秒；可能是网络波动或 cpolar 账号问题）`;
       resolve({ publicUrl: null, error: tunnel.error });
     }, timeoutMs);
 
@@ -196,6 +216,8 @@ export function startCpolar(exe, port, timeoutMs = 40000) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      killTunnelChild(child);
+      tunnel.child = null;
       tunnel.status = 'error';
       tunnel.error = `cpolar 启动失败：${e.message}`;
       resolve({ publicUrl: null, error: tunnel.error });
@@ -204,11 +226,39 @@ export function startCpolar(exe, port, timeoutMs = 40000) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      tunnel.child = null;
       tunnel.status = 'error';
       tunnel.error = `cpolar 已退出（代码 ${code}）`;
       resolve({ publicUrl: httpsUrl || httpUrl, error: tunnel.error });
     });
-  }).finally(() => {
+  });
+}
+
+/**
+ * 启动 cpolar http 隧道，返回 { publicUrl, error }。
+ * cpolar 的原始输出会包含 authtoken 等敏感信息，因此只在内存里解析，绝不打印。
+ * cpolar 免费节点偶发握手超时，因此默认单次 40 秒、失败自动重试（最多 3 次）。
+ */
+export function startCpolar(exe, port, timeoutMs = 40000, attempts = 3) {
+  if (tunnel.status === 'ready' && tunnel.publicUrl) {
+    return Promise.resolve({ publicUrl: tunnel.publicUrl, error: null });
+  }
+  if (tunnelStartPromise) return tunnelStartPromise;
+  tunnelStartPromise = (async () => {
+    let lastError = '等待 cpolar 公网地址超时';
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      if (attempt > 1) {
+        tunnel.status = 'starting';
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      const result = await runCpolarAttempt(exe, port, timeoutMs);
+      if (result.publicUrl) return result;
+      lastError = result.error || lastError;
+    }
+    tunnel.status = 'error';
+    tunnel.error = lastError;
+    return { publicUrl: null, error: lastError };
+  })().finally(() => {
     tunnelStartPromise = null;
   });
   return tunnelStartPromise;
@@ -216,16 +266,7 @@ export function startCpolar(exe, port, timeoutMs = 40000) {
 
 /** 关闭隧道子进程 */
 export function stopCpolar() {
-  const child = tunnel.child;
-  if (child && !child.killed) {
-    try {
-      if (process.platform === 'win32') {
-        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-      } else {
-        child.kill('SIGTERM');
-      }
-    } catch { /* ignore */ }
-  }
+  killTunnelChild(tunnel.child);
   tunnel.child = null;
   tunnel.status = 'off';
   tunnel.publicUrl = null;
@@ -1614,6 +1655,8 @@ if (isMain) {
     } else {
       console.log(`  ⚠️ 内网穿透未成功：${error}`);
       console.log('     局域网对战不受影响，继续用上面的局域网地址即可');
+      console.log('     cpolar 免费节点偶发握手超时，可稍后重新运行 play.cmd 重试；');
+      console.log('     若持续失败，请检查是否有其他 cpolar 进程占用同一账号，或本机代理环境变量是否干扰');
     }
     console.log('');
   });

@@ -7,7 +7,7 @@ import path from 'node:path';
 
 // 测试用临时存档目录，避免污染项目里的 data/
 process.env.HEROBATTLE_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'herobattle-test-'));
-const { createHeroServer, resolveCpolarPath } = await import('../server.mjs');
+const { createHeroServer, resolveCpolarPath, cpolarProcessEnv } = await import('../server.mjs');
 
 async function startTestServer(t) {
   const server = createHeroServer();
@@ -56,6 +56,22 @@ test('cpolar 路径解析：显式路径优先，其次候选目录与 PATH，�
     'FALLBACK',
     '都找不到时回退到项目内默认安装位置',
   );
+});
+
+test('cpolar 子进程环境会去掉代理变量，避免被本地代理劫持超时', () => {
+  const cleaned = cpolarProcessEnv({
+    PATH: 'x',
+    HTTP_PROXY: 'http://127.0.0.1:7897',
+    HTTPS_PROXY: 'http://127.0.0.1:7897',
+    ALL_PROXY: 'socks5://127.0.0.1:7897',
+    http_proxy: 'http://127.0.0.1:7897',
+    https_proxy: 'http://127.0.0.1:7897',
+    all_proxy: 'socks5://127.0.0.1:7897',
+  });
+  assert.equal(cleaned.PATH, 'x');
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
+    assert.equal(key in cleaned, false, key + ' 应被移除');
+  }
 });
 
 test('内网穿透开关接口：默认关闭、找不到 cpolar 报错、stop 复位、未知操作被拒绝', async (t) => {
